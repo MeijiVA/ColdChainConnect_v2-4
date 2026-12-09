@@ -1,7 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { accounts_receivable, bookings, customers, invoices, products } from "../db/schema";
-import { totalDiscountRate } from "../../shared/api";
 import { CustomerCreditState } from "./credit-rules";
 
 const DAY_MS = 86_400_000;
@@ -17,7 +16,6 @@ export async function loadCustomerCredit(
 ): Promise<CustomerCreditLoad | null> {
   const customer = await db.query.customers.findFirst({
     where: eq(customers.id, customerId),
-    with: { discounts: true },
   });
   if (!customer) return null;
 
@@ -75,13 +73,13 @@ export async function loadCustomerCredit(
       oldestOverdueDays,
       undeliveredInvoiceTotal,
     },
-    discountRate: totalDiscountRate(customer.discounts),
+    discountRate: 0,
   };
 }
 
 export async function estimateOrderTotal(
   items: Array<{ product_id: string; qty_ordered: number }>,
-  discountRate: number
+  _discountRate?: number // ignored: customer discounts no longer apply
 ): Promise<number> {
   const productIds = [...new Set(items.map((item) => item.product_id))];
   if (productIds.length === 0) return 0;
@@ -96,5 +94,5 @@ export async function estimateOrderTotal(
     (sum, item) => sum + (priceById.get(item.product_id) ?? 0) * Number(item.qty_ordered),
     0
   );
-  return gross - gross * discountRate;
+  return gross;
 }

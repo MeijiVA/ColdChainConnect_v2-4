@@ -1,12 +1,13 @@
 import type { RequestHandler } from "express";
 import { randomUUID } from "crypto";
-import { and, eq, desc, ne, sql } from "drizzle-orm";
+import { and, eq, desc, isNotNull, ne, sql } from "drizzle-orm";
 import { agentInvoiceFilter } from "../services/agent-bookings";
 import { db } from "../db";
 import {
   agent_returns,
   invoices,
   invoice_items,
+  delivery_items,
   pallet_items,
   batch_pallets,
   accounts_receivable,
@@ -34,9 +35,13 @@ export const listAgentReturns: RequestHandler = async (req: AuthRequest, res) =>
 
 class ReturnQuantityError extends Error {}
 
+// Returns are accepted for 72 hours after the delivery was confirmed (inclusive).
+const RETURN_WINDOW_MS = 72 * 60 * 60 * 1000;
+
 // ─── POST /api/agent-returns ──────────────────────────────────────────────────
 export const createAgentReturn: RequestHandler = async (req: AuthRequest, res) => {
-  const { invoice_id, customer_id, items, return_type, reason } = req.body;
+  const { invoice_id, customer_id, items, return_type, reason, override_late_return, override_reason } = req.body;
+  const wantsOverride = override_late_return === true;
   if (
     typeof invoice_id !== "string" ||
     typeof customer_id !== "string" ||
@@ -57,9 +62,24 @@ export const createAgentReturn: RequestHandler = async (req: AuthRequest, res) =
     return res.status(400).json({ error: "Each return item must have a unique product and a positive whole-number quantity" });
   }
 
+  if (override_late_return !== undefined && typeof override_late_return !== "boolean") {
+    return res.status(400).json({ error: "override_late_return must be true or false" });
+  }
+  if (wantsOverride) {
+    if (req.user?.role !== "admin") {
+      return res.status(403).json({ error: "Only an admin can override the return window" });
+    }
+    if (typeof override_reason !== "string" || override_reason.trim() === "") {
+      return res.status(400).json({ error: "override_reason is required when overriding the return window" });
+    }
+  }
+
   try {
+    // Agents (and drivers) may only create returns on their own invoices; others look like missing invoices.
+    const scope = await agentInvoiceFilter(req, invoices.id);
+    if (scope.none) return res.status(404).json({ error: "Invoice not found" });
     const invoice = await db.query.invoices.findFirst({
-      where: eq(invoices.id, invoice_id),
+      where: and(eq(invoices.id, invoice_id), scope.where),
       with: { booking: true, invoice_items: true },
     });
     if (!invoice) return res.status(404).json({ error: "Invoice not found" });
@@ -71,6 +91,25 @@ export const createAgentReturn: RequestHandler = async (req: AuthRequest, res) =
     if (items.some((item: any) => !invoiceLines.has(item.product_id))) {
       return res.status(400).json({ error: "Every returned product must belong to the selected invoice" });
     }
+
+    // Delivery confirmation time: delivery_items.completed_at, linked by invoice_id.
+    const confirmed = await db
+      .select({ completed_at: delivery_items.completed_at })
+      .from(delivery_items)
+      .where(and(eq(delivery_items.invoice_id, invoice_id), eq(delivery_items.status, "completed"), isNotNull(delivery_items.completed_at)))
+      .orderBy(desc(delivery_items.completed_at))
+      .limit(1);
+    const deliveredAt = confirmed[0]?.completed_at ?? null;
+    if (!deliveredAt) {
+      return res.status(409).json({ error: "This invoice has no completed delivery, so it cannot be returned yet", code: "NO_COMPLETED_DELIVERY" });
+    }
+    const isLate = Date.now() - deliveredAt.getTime() > RETURN_WINDOW_MS;
+    if (isLate && !wantsOverride) {
+      return res.status(409).json({ error: "The 72-hour return window for this delivery has passed", code: "RETURN_WINDOW_EXPIRED" });
+    }
+    const lateOverride = isLate
+      ? { late_return_override: { reason: (override_reason as string).trim(), delivered_at: deliveredAt.toISOString(), overridden_by: req.user!.userId } }
+      : null;
 
     const created = await db.transaction(async (tx) => {
       // Lock the invoice so two simultaneous returns cannot both pass the quantity check.
@@ -115,7 +154,9 @@ export const createAgentReturn: RequestHandler = async (req: AuthRequest, res) =
     });
 
     if (req.user) {
-      await Promise.all(created.map((item) => logAction(req.user!.userId, "create", "agent_return", item.id)));
+      await Promise.all(created.map((item) =>
+        logAction(req.user!.userId, "create", "agent_return", item.id, undefined, lateOverride ? { ...item, ...lateOverride } : undefined),
+      ));
     }
     res.status(201).json(created);
   } catch (err) {
