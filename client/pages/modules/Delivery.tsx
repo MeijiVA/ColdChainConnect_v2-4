@@ -16,8 +16,10 @@ import { StatusBadge, StatusTone } from "@/components/StatusBadge";
 import { localScheduleDate } from "@/lib/agentSchedule";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { CalendarDays, Clock3, ChevronLeft, Truck as TruckIcon, ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import { Delivery, DeliveryItem, Truck, Invoice, Customer, Driver, Agent, Pallet, Product, formatCustomerAddress } from "@shared/api";
+import { Delivery, DeliveryItem, Truck, Invoice, Customer, Driver, Agent, Pallet, Product, FleetSettings, formatCustomerAddress } from "@shared/api";
 import { TruckLoad, TruckLoadStop } from "@/components/delivery/TruckLoad";
+import { TruckSpecFields, TruckSpecForm, emptyTruckSpecForm, truckSpecFormFrom, truckSpecPayload } from "@/components/delivery/TruckSpecFields";
+import { TruckCapacityPanel, truckCapacityStatus } from "@/components/delivery/TruckCapacityPanel";
 
 // ─── Extended types ────────────────────────────────────────────────────────────
 
@@ -141,6 +143,16 @@ export function DeliveryDispatch() {
   const [paymentItem,          setPaymentItem]          = useState<{ delivery: DeliveryExt; item: DeliveryItemExt } | null>(null);
   const [confirmingItem,       setConfirmingItem]       = useState<string | null>(null);
   const [showChangeTruckAgentModal, setShowChangeTruckAgentModal] = useState(false);
+  const [showFleetSettingsModal, setShowFleetSettingsModal] = useState(false);
+  const [fleetSettings, setFleetSettings] = useState<FleetSettings>({ avg_pallet_weight_kg: 500, min_truck_utilization_percent: 50 });
+  const isAdmin = useAuth((state) => state.user)?.role === "admin";
+
+  useEffect(() => {
+    if (!token) return;
+    fetch("/api/fleet-settings", { headers: authHeaders(token) })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((settings: FleetSettings | null) => { if (settings) setFleetSettings(settings); });
+  }, [token]);
 
   // Mobile: track which "panel" is visible — "trucks" | "detail"
   const [mobileView, setMobileView] = useState<"trucks" | "detail">("trucks");
@@ -290,6 +302,7 @@ export function DeliveryDispatch() {
     driverId: string,
     scheduledDate: string,
     scheduledTime: string,
+    capacityOverride: boolean,
   ) => {
     if (!token || !selectedTruck) return;
     try {
@@ -300,6 +313,7 @@ export function DeliveryDispatch() {
           truck_id: selectedTruck.id,
           destinations,
           driver_id: driverId || undefined,
+          capacity_override: capacityOverride,
           scheduled_date: scheduledDate,
           scheduled_time: scheduledTime,
         }),
@@ -741,6 +755,11 @@ export function DeliveryDispatch() {
         </div>
         {canManageTrucks && (
           <div className="flex gap-2">
+            {isAdmin && (
+              <Button onClick={() => setShowFleetSettingsModal(true)} variant="outline">
+                Fleet Settings
+              </Button>
+            )}
             <Button
               onClick={() => setShowAddTruckModal(true)}
               variant="default"
@@ -851,6 +870,16 @@ export function DeliveryDispatch() {
 
     </div>
   
+      {showFleetSettingsModal && (
+        <PageDialog onClose={() => setShowFleetSettingsModal(false)}>
+          <FleetSettingsModal
+            current={fleetSettings}
+            token={token!}
+            onClose={() => setShowFleetSettingsModal(false)}
+            onSaved={(settings) => { setFleetSettings(settings); setShowFleetSettingsModal(false); }}
+          />
+        </PageDialog>
+      )}
       {(showAddTruckModal) && (
         <PageDialog onClose={() => setShowAddTruckModal(false)}>
 <AddTruckModal
@@ -915,6 +944,7 @@ export function DeliveryDispatch() {
       agents={agents}
       drivers={drivers}
       truckDeliveries={truckDeliveries}
+      avgPalletWeightKg={fleetSettings.avg_pallet_weight_kg}
       onClose={() => setShowAddDeliveryModal(false)}
       onSave={handleCreateDelivery}
     />
@@ -1059,6 +1089,58 @@ function ChangeTruckAgentModal({ truck, agents, currentAgentId, onClose, onSave 
 
 const PLATE_PATTERN = /^[A-Z]{3} \d{3,4}$/;
 
+function FleetSettingsModal({ current, token, onClose, onSaved }: {
+  current: FleetSettings; token: string; onClose: () => void; onSaved: (settings: FleetSettings) => void;
+}) {
+  const [weight, setWeight] = useState(String(current.avg_pallet_weight_kg));
+  const [minPercent, setMinPercent] = useState(String(current.min_truck_utilization_percent));
+  const [saving, setSaving] = useState(false);
+  const parsedWeight = Number(weight);
+  const parsedPercent = Number(minPercent);
+  const valid = Number.isInteger(parsedWeight) && parsedWeight > 0
+    && Number.isInteger(parsedPercent) && parsedPercent >= 1 && parsedPercent <= 100;
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/fleet-settings", {
+        method: "PATCH",
+        headers: authHeaders(token),
+        body: JSON.stringify({ avg_pallet_weight_kg: parsedWeight, min_truck_utilization_percent: parsedPercent }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const settings: FleetSettings = await res.json();
+      toast.success("Fleet settings saved");
+      onSaved(settings);
+    } catch (err) {
+      toast.error("Failed to save fleet settings: " + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell title="Fleet Settings" onClose={onClose}>
+      <div>
+        <label className="mb-1 block text-xs font-semibold text-foreground">Average pallet weight (kg)</label>
+        <Input type="number" min={1} value={weight} onChange={(e) => setWeight(e.target.value)} className="w-full" />
+        <p className="mt-1 text-xs text-muted-foreground">Used to estimate each run's total weight against truck payload limits.</p>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-semibold text-foreground">Minimum truck utilization (%)</label>
+        <Input type="number" min={1} max={100} value={minPercent} onChange={(e) => setMinPercent(e.target.value)} className="w-full" />
+        <p className="mt-1 text-xs text-muted-foreground">Orders must fill at least this share of the smallest active truck, by pallets or by weight.</p>
+      </div>
+      <div className="flex justify-end gap-2 pt-4 border-t border-border">
+        <Button onClick={onClose} variant="outline">Cancel</Button>
+        <Button onClick={handleSave} disabled={!valid || saving} variant="default">
+          {saving ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </ModalShell>
+  );
+}
+
 function AddTruckModal({ drivers, token, onClose, onCreated }: {
   drivers: Driver[]; token: string; onClose: () => void; onCreated: () => Promise<void>;
 }) {
@@ -1066,6 +1148,7 @@ function AddTruckModal({ drivers, token, onClose, onCreated }: {
   const [truckDistrict, setTruckDistrict]   = useState("");
   const [selectedDriverId, setSelectedDriverId] = useState("");
   const [truckStatus, setTruckStatus]       = useState<"available" | "in_transit" | "maintenance">("available");
+  const [spec, setSpec]                     = useState<TruckSpecForm>(emptyTruckSpecForm);
   const [saving, setSaving]                 = useState(false);
 
   const handleSave = async () => {
@@ -1075,7 +1158,7 @@ function AddTruckModal({ drivers, token, onClose, onCreated }: {
       const res = await fetch("/api/trucks", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ license_plate: licensePlate, district: truckDistrict, driver_id: selectedDriverId || undefined, status: truckStatus }),
+        body: JSON.stringify({ license_plate: licensePlate, district: truckDistrict, driver_id: selectedDriverId || undefined, status: truckStatus, ...truckSpecPayload(spec) }),
       });
       if (!res.ok) throw new Error(await res.text());
       await onCreated();
@@ -1108,6 +1191,7 @@ function AddTruckModal({ drivers, token, onClose, onCreated }: {
             <option value="maintenance">Maintenance</option>
           </NativeSelect>
         </div>
+        <TruckSpecFields value={spec} onChange={setSpec} />
         <div>
           <label htmlFor="delivery-assign-driver-optional" className="block text-xs font-semibold text-foreground mb-1">Assign Driver (Optional)</label>
           <NativeSelect id="delivery-assign-driver-optional" value={selectedDriverId} onChange={(e) => setSelectedDriverId(e.target.value)}
@@ -1138,6 +1222,7 @@ function EditTruckModal({ truck, token, onClose, onSaved }: {
   const [licensePlate, setLicensePlate]   = useState(truck.license_plate);
   const [truckDistrict, setTruckDistrict] = useState(truck.district);
   const [inMaintenance, setInMaintenance] = useState(truck.status === "maintenance");
+  const [spec, setSpec]                   = useState<TruckSpecForm>(() => truckSpecFormFrom(truck));
   const [saving, setSaving]               = useState(false);
 
   const handleSave = async () => {
@@ -1147,7 +1232,7 @@ function EditTruckModal({ truck, token, onClose, onSaved }: {
       const res = await fetch(`/api/trucks/${truck.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ license_plate: licensePlate, district: truckDistrict, status: inMaintenance ? "maintenance" : "available" }),
+        body: JSON.stringify({ license_plate: licensePlate, district: truckDistrict, status: inMaintenance ? "maintenance" : "available", ...truckSpecPayload(spec) }),
       });
       if (!res.ok) throw new Error(await res.text());
       await onSaved();
@@ -1176,6 +1261,7 @@ function EditTruckModal({ truck, token, onClose, onSaved }: {
           Under maintenance
         </label>
         <p className="text-xs text-muted-foreground">Status is otherwise automatic: In Transit while a delivery run is in transit, otherwise Available.</p>
+        <TruckSpecFields value={spec} onChange={setSpec} />
       </div>
       <div className="flex justify-end gap-2 pt-4 border-t border-border">
         <Button onClick={onClose} variant="outline">Cancel</Button>
@@ -1190,16 +1276,19 @@ function EditTruckModal({ truck, token, onClose, onSaved }: {
 
 // ─── Add Delivery Modal ────────────────────────────────────────────────────────
 
-function AddDeliveryModal({ truck, eligibleInvoices, customers, agents, drivers, truckDeliveries, onClose, onSave }: {
+function AddDeliveryModal({ truck, eligibleInvoices, customers, agents, drivers, truckDeliveries, avgPalletWeightKg, onClose, onSave }: {
   truck: Truck;
   eligibleInvoices: Invoice[];
   customers: Customer[];
   agents: Agent[];
   drivers: Driver[];
   truckDeliveries: DeliveryExt[];
+  avgPalletWeightKg: number;
   onClose: () => void;
-  onSave: (d: { invoice_id: string; destination_customer_id: string }[], driverId: string, scheduledDate: string, scheduledTime: string) => Promise<void>;
+  onSave: (d: { invoice_id: string; destination_customer_id: string }[], driverId: string, scheduledDate: string, scheduledTime: string, capacityOverride: boolean) => Promise<void>;
 }) {
+  const isAdmin = useAuth((state) => state.user)?.role === "admin";
+  const [capacityOverride, setCapacityOverride] = useState(false);
   const [stops, setStops] = useState([{ invoice_id: "" }]);
   const [showExistingRuns, setShowExistingRuns] = useState(false);
   const [orderSearch, setOrderSearch] = useState("");
@@ -1247,7 +1336,21 @@ function AddDeliveryModal({ truck, eligibleInvoices, customers, agents, drivers,
       };
     });
 
-  const valid = saleOwnerIds.size <= 1 && stops.every((s) => {
+  const openRunForDate = truckDeliveries.find((d) =>
+    d.status === "pending" && d.scheduled_date === scheduledDate &&
+    (saleAgent ? d.agent_id === saleAgent.id : !d.agent_id)
+  );
+  const loadInvoices = [
+    ...(openRunForDate?.delivery_items ?? []).map((item) => item.invoice),
+    ...selectedInvoices,
+  ].filter((invoice): invoice is Invoice => Boolean(invoice));
+  const palletsByBooking = new Map(loadInvoices.map((invoice) => [invoice.booking_id, invoice.booking?.order_pallets ?? []]));
+  const palletCount = [...palletsByBooking.values()].reduce((sum, pallets) => sum + pallets.filter((pallet) => pallet.status !== "shipped").length, 0);
+  const totalKg = palletCount * avgPalletWeightKg;
+  const capacity = truckCapacityStatus(truck, palletCount, totalKg);
+  const capacityAllowed = !capacity.over || (isAdmin && capacityOverride);
+
+  const valid = capacityAllowed && saleOwnerIds.size <= 1 && stops.every((s) => {
     if (!s.invoice_id) return false;
     const inv = districtInvoices.find((i) => i.id === s.invoice_id);
     if (!inv) return false;
@@ -1286,7 +1389,7 @@ function AddDeliveryModal({ truck, eligibleInvoices, customers, agents, drivers,
   const handleSave = async () => {
     if (!valid || !scheduledDate || !scheduledTime) { toast.error("Choose a scheduled date and time and valid order stops."); return; }
     setSaving(true);
-    try { await onSave(buildPayload(), selectedDriverId, scheduledDate, scheduledTime); }
+    try { await onSave(buildPayload(), selectedDriverId, scheduledDate, scheduledTime, isAdmin && capacityOverride); }
     finally { setSaving(false); }
   };
 
@@ -1436,6 +1539,20 @@ function AddDeliveryModal({ truck, eligibleInvoices, customers, agents, drivers,
             </div>
           );
         })}
+      </div>
+      <div className="mt-4">
+        <TruckCapacityPanel truck={truck} palletCount={palletCount} totalKg={totalKg} />
+        {capacity.over && !isAdmin && (
+          <p className="mt-3 text-sm font-semibold text-destructive">
+            This run exceeds the truck's capacity. Remove stops or choose another truck. Only an admin can override.
+          </p>
+        )}
+        {capacity.over && isAdmin && (
+          <label className="mt-3 flex items-center gap-2 text-sm font-semibold text-destructive">
+            <input type="checkbox" checked={capacityOverride} onChange={(e) => setCapacityOverride(e.target.checked)} />
+            This run exceeds the truck's capacity. Override as admin.
+          </label>
+        )}
       </div>
       <div className="flex justify-end gap-2 pt-4 border-t border-border">
         <Button onClick={onClose} variant="outline">Cancel</Button>

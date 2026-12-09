@@ -110,6 +110,8 @@ const POLICY: Record<string, Policy> = {
   "POST /api/trucks": ADMIN_ONLY,
   "PATCH /api/trucks/:id": ADMIN_ONLY,
   "DELETE /api/trucks/:id": ADMIN_ONLY,
+  "GET /api/fleet-settings": agentAnd("delivery-operations", "order-fulfillment"),
+  "PATCH /api/fleet-settings": ADMIN_ONLY,
 
   // Orders (bookings) and invoices
   "GET /api/bookings": agentAnd("order-fulfillment"),

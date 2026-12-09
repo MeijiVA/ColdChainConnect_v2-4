@@ -50,6 +50,7 @@ export const listInvoices: RequestHandler = async (req: AuthRequest, res) => {
           with: {
             customer: true,
             booking_items: { with: { product: true } },
+            order_pallets: { columns: { id: true, status: true } },
           },
         },
       },
