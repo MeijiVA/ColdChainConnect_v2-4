@@ -5,6 +5,7 @@ import {
   accounts_receivable,
   booking_items,
   bookings,
+  customer_discounts,
   customers,
   invoice_credit_applications,
   invoices,
@@ -14,6 +15,7 @@ import {
 } from "../db/schema";
 import { seedUsers } from "../test/test-db";
 import { createInvoiceAfterPicking } from "./booking-invoices";
+import { estimateOrderTotal, loadCustomerCredit } from "./customer-credit";
 
 vi.mock("../db", async () => {
   const { createTestDb } = await import("../test/test-db");
@@ -76,6 +78,31 @@ beforeAll(async () => {
 });
 
 afterAll(() => vi.unstubAllEnvs());
+
+describe("customer discounts are ignored for new calculations", () => {
+  it("does not discount new invoices or credit estimates", async () => {
+    await db.insert(customers).values({ id: "cust-disc", store_name: "Discount Store", location: "Manila" });
+    await db.insert(customer_discounts).values({ id: "disc-1", customer_id: "cust-disc", label: "Promo", rate: "0.1000" });
+    await db.insert(bookings).values({ id: "book-disc", customer_id: "cust-disc", created_by: seeded.admin.id, status: "approved" });
+    await db.insert(booking_items).values({ id: "bi-disc", booking_id: "book-disc", product_id: "prod-credit", qty_ordered: 2 });
+    await db.insert(order_pallets).values({ id: "op-disc", order_id: "book-disc", status: "prepared" });
+    await db.insert(order_pallet_items).values({
+      id: "opi-disc", pallet_id: "op-disc", product_id: "prod-credit", qty_units: 2, batch_item_id: "bat-disc",
+    });
+
+    const result = await createInvoiceAfterPicking("book-disc");
+    expect(result.status).toBe("created");
+    expect(result.invoice).toMatchObject({
+      gross_amount: "100.00",
+      discount_amount: "0.00",
+      total_amount: "100.00",
+    });
+
+    const credit = await loadCustomerCredit("cust-disc");
+    expect(credit?.discountRate).toBe(0);
+    expect(await estimateOrderTotal([{ product_id: "prod-credit", qty_ordered: 2 }], credit!.discountRate)).toBe(100);
+  });
+});
 
 describe("createInvoiceAfterPicking customer overpayment credits", () => {
   it("applies oldest credits first and preserves any unused balance for the next invoice", async () => {

@@ -3,7 +3,7 @@ import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
-import { agent_returns, bookings, customers, invoice_items, invoices, products } from "../db/schema";
+import { agent_returns, bookings, customers, deliveries, delivery_items, invoice_items, invoices, products, trucks } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
 import { createAgentReturn } from "./agent-returns";
 import { seedUsers } from "../test/test-db";
@@ -26,6 +26,11 @@ beforeAll(async () => {
   await db.insert(bookings).values({ id: "book-1", customer_id: "cust-1", created_by: seeded.admin.id });
   await db.insert(invoices).values({
     id: "inv-1", booking_id: "book-1", agent_id: seeded.admin.id, receipt_number: "INV-1", customer_name: "Store One", total_amount: "100.00",
+  });
+  await db.insert(trucks).values({ id: "truck-1", license_plate: "AAA-111", district: "d" });
+  await db.insert(deliveries).values({ id: "del-1", truck_id: "truck-1" });
+  await db.insert(delivery_items).values({
+    id: "di-1", delivery_id: "del-1", invoice_id: "inv-1", destination_customer_id: "cust-1", status: "completed", completed_at: new Date(),
   });
   await db.insert(invoice_items).values([
     { id: "ii-a", invoice_id: "inv-1", product_id: "prod-a", product_name: "Alpha", qty_ordered: 5, unit_price: "10.00", amount: "50.00" },

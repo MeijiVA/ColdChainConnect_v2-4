@@ -1,6 +1,5 @@
 import { randomUUID } from "crypto";
 import { and, asc, eq, lt } from "drizzle-orm";
-import { totalDiscountRate } from "../../shared/api";
 import { db } from "../db";
 import { accounts_receivable, agents, bookings, invoices, invoice_credit_applications, invoice_items } from "../db/schema";
 
@@ -21,7 +20,7 @@ export async function createInvoiceAfterPicking(bookingId: string) {
     const booking = await tx.query.bookings.findFirst({
       where: eq(bookings.id, bookingId),
       with: {
-        customer: { with: { discounts: true } },
+        customer: true,
         booking_items: { with: { product: true } },
         creator: true,
         order_pallets: { with: { items: true } },
@@ -59,7 +58,8 @@ export async function createInvoiceAfterPicking(bookingId: string) {
     });
     const preparedBy = preparer?.full_name?.trim() || booking.creator?.username || "";
 
-    const discountRate = totalDiscountRate(booking.customer?.discounts);
+    // Customer discounts no longer apply to newly created invoices.
+    const discountRate = 0;
     const lineItems = booking.booking_items.map((item) => {
       const unitPrice = Number.parseFloat(item.product?.price ?? "0");
       return {
@@ -74,8 +74,8 @@ export async function createInvoiceAfterPicking(bookingId: string) {
       };
     });
     const gross = lineItems.reduce((sum, item) => sum + item.amount, 0);
-    const discountAmount = gross * discountRate;
-    const totalAmountCents = Math.round((gross - discountAmount) * 100);
+    const discountAmount = 0;
+    const totalAmountCents = Math.round(gross * 100);
     const invoiceId = randomUUID();
     const availableCredits = await tx.select().from(accounts_receivable)
       .where(and(
