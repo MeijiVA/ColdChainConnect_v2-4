@@ -49,13 +49,13 @@ class PaymentConflict extends Error {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-function newReceiptNumber() {
+export function newReceiptNumber(prefix = "OR") {
   const datePart = new Date()
     .toISOString()
     .slice(0, 10)
     .replace(/-/g, "");
-  const suffix = randomUUID().slice(0, 4).toUpperCase();
-  return `OR-${datePart}-${suffix}`;
+  const suffix = randomUUID().slice(0, 8).toUpperCase();
+  return `${prefix}-${datePart}-${suffix}`;
 }
 
 async function issueReceipt(

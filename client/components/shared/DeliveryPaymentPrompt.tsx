@@ -3,10 +3,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ONLINE_ONLY_PALLET_THRESHOLD, ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE } from "@shared/api";
 
 export interface DeliveryPaymentTarget {
   destination_customer: { store_name: string };
-  invoice: { id: string; receipt_number?: string | null; total_amount?: string | null; credit_applied_amount?: string | null } | null;
+  invoice: { id: string; receipt_number?: string | null; total_amount?: string | null; credit_applied_amount?: string | null; estimated_pallets?: number } | null;
   outstanding_amount?: number;
 }
 
@@ -25,16 +26,28 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
   const creditSettled = !isRecordingPayment && amountDue === 0;
   const [paymentStatus, setPaymentStatus] = useState<"paid" | "partial" | "unpaid">(isRecordingPayment ? "paid" : "unpaid");
   const [paymentAmount, setPaymentAmount] = useState(amountDue.toFixed(2));
-  const [paymentMethod, setPaymentMethod] = useState("cash");
+  // Mirrors server/services/payment-rules.ts: partial = exactly 50%, big orders online only.
+  const downpaymentCents = Math.round(Math.round(invoiceAmount * 100) * PARTIAL_PAYMENT_RATE);
+  const downpayment = downpaymentCents / 100;
+  const onlineOnly = (stop.invoice?.estimated_pallets ?? 0) >= ONLINE_ONLY_PALLET_THRESHOLD;
+  const [paymentMethod, setPaymentMethod] = useState(onlineOnly ? ONLINE_PAYMENT_METHOD : "cash");
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
   const [paymentId] = useState(() => crypto.randomUUID());
-  const paymentMethods = [
+  const paymentMethods = ([
     ["cash", "Cash"],
     ["check", "Check"],
     ["bank_transfer", "Bank transfer"],
-    ["online", "Online payment"],
-  ];
+    [ONLINE_PAYMENT_METHOD, "Online payment"],
+  ] as const).filter(([value]) => !onlineOnly || value === ONLINE_PAYMENT_METHOD);
+  const lockedPartial = !isRecordingPayment && paymentStatus === "partial";
+  const amount = Number(paymentAmount);
+  const isPartial = isRecordingPayment ? amount < amountDue : lockedPartial;
+  const referenceMissing = isPartial && !paymentReference.trim();
+  // A later payment that leaves a balance must bring the total collected to exactly 50%.
+  const partialOffTarget = isRecordingPayment && isPartial && amount > 0
+    && Math.round((invoiceAmount - amountDue) * 100) + Math.round(amount * 100) !== downpaymentCents;
+  const paidShort = !isRecordingPayment && paymentStatus === "paid" && amount < amountDue;
 
   return (
     <div className="flex-1 flex flex-col gap-5 p-6 pb-24 md:pb-6">
@@ -58,8 +71,8 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
         )}
         {!isRecordingPayment && !creditSettled && (
           <div className="mt-4 grid grid-cols-3 gap-2">
-            {([ ["paid", "Paid"], ["partial", "Partial"], ["unpaid", "Not paid"] ] as const).map(([value, label]) => (
-              <Button key={value} type="button" variant={paymentStatus === value ? value === "unpaid" ? "accent" : "success" : "outline"} className="min-h-12 h-auto px-2 text-sm" onClick={() => { setPaymentStatus(value); setPaymentAmount(value === "paid" ? amountDue.toFixed(2) : value === "partial" ? "" : "0.00"); }}>{label}</Button>
+            {([ ["paid", "Paid"], ["partial", "Partial (50%)"], ["unpaid", "Not paid"] ] as const).map(([value, label]) => (
+              <Button key={value} type="button" variant={paymentStatus === value ? value === "unpaid" ? "accent" : "success" : "outline"} className="min-h-12 h-auto px-2 text-sm" onClick={() => { setPaymentStatus(value); setPaymentAmount(value === "paid" ? amountDue.toFixed(2) : value === "partial" ? downpayment.toFixed(2) : "0.00"); }}>{label}</Button>
             ))}
           </div>
         )}
@@ -68,15 +81,18 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
             {(isRecordingPayment || paymentStatus === "partial") && (
               <p className="text-xs text-muted-foreground">Remaining after payment: ₱{Math.max(0, amountDue - (Number(paymentAmount) || 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
             )}
+            {paidShort && <p className="text-xs font-semibold text-warning">Less than the amount due. Choose Partial (50%) or collect the full amount.</p>}
+            {partialOffTarget && <p className="text-xs font-semibold text-warning">A partial payment must bring the total paid to exactly 50% (₱{downpayment.toLocaleString(undefined, { minimumFractionDigits: 2 })}); otherwise collect the full balance.</p>}
             {(Number(paymentAmount) || 0) > amountDue && (
               <p className="text-xs font-semibold text-success">Credit for next order: ₱{((Number(paymentAmount) - amountDue)).toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
             )}
             <label className="block text-xs font-semibold text-foreground">
-              Amount collected (₱)
-              <Input type="number" min="0.01" step="0.01" value={paymentAmount} onChange={(event) => { const value = event.target.value; setPaymentAmount(value); if (!isRecordingPayment) setPaymentStatus(Number(value) >= amountDue ? "paid" : "partial"); }} className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm font-normal" />
+              Amount collected (₱){lockedPartial && " · locked at 50% of the total"}
+              <Input type="number" min="0.01" step="0.01" value={paymentAmount} readOnly={lockedPartial} onChange={(event) => setPaymentAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm font-normal" />
             </label>
             <label className="block text-xs font-semibold text-foreground">
               Payment method
+              {onlineOnly && <span className="block font-normal text-muted-foreground">Orders of {ONLINE_ONLY_PALLET_THRESHOLD.toLocaleString("en-PH")}+ pallets can only be paid online.</span>}
               <Select value={paymentMethod} onValueChange={setPaymentMethod}>
                 <SelectTrigger aria-label="Payment method" className="mt-1 font-normal">
                   <SelectValue />
@@ -87,8 +103,8 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
               </Select>
             </label>
             <label className="block text-xs font-semibold text-foreground">
-              Reference / receipt number (optional)
-              <Input value={paymentReference} onChange={(event) => setPaymentReference(event.target.value)} className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm font-normal" />
+              Payment reference number {isPartial ? "(required for partial payment)" : "(optional)"}
+              <Input value={paymentReference} required={isPartial} aria-invalid={referenceMissing} onChange={(event) => setPaymentReference(event.target.value)} className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm font-normal" />
             </label>
             <label className="block text-xs font-semibold text-foreground">
               Notes (optional)
@@ -101,7 +117,7 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
         {error && <p role="alert" className="mt-4 text-sm text-red">{error}</p>}
         <div className="mt-5 flex gap-2 border-t border-border pt-4">
           <Button type="button" variant="ghost" onClick={onClose} disabled={isConfirming} className="min-h-11 h-auto flex-1">Cancel</Button>
-          <Button type="button" variant="success" onClick={() => void onConfirm(creditSettled || paymentStatus === "paid", creditSettled || paymentStatus === "unpaid" ? 0 : Number(paymentAmount), creditSettled || paymentStatus === "unpaid" ? undefined : paymentMethod, creditSettled || paymentStatus === "unpaid" ? undefined : paymentReference, paymentId, creditSettled || paymentStatus === "unpaid" ? undefined : paymentNotes)} disabled={isConfirming || (!creditSettled && paymentStatus !== "unpaid" && (!Number.isFinite(Number(paymentAmount)) || Number(paymentAmount) <= 0 || (!isRecordingPayment && paymentStatus === "partial" && Number(paymentAmount) >= amountDue)))} className="min-h-11 h-auto flex-1">{isConfirming ? "Saving…" : isRecordingPayment ? "Save payment" : "Confirm delivery"}</Button>
+          <Button type="button" variant="success" onClick={() => void onConfirm(creditSettled || paymentStatus === "paid", creditSettled || paymentStatus === "unpaid" ? 0 : Number(paymentAmount), creditSettled || paymentStatus === "unpaid" ? undefined : paymentMethod, creditSettled || paymentStatus === "unpaid" ? undefined : paymentReference, paymentId, creditSettled || paymentStatus === "unpaid" ? undefined : paymentNotes)} disabled={isConfirming || (!creditSettled && paymentStatus !== "unpaid" && (!Number.isFinite(Number(paymentAmount)) || Number(paymentAmount) <= 0 || paidShort || partialOffTarget || referenceMissing))} className="min-h-11 h-auto flex-1">{isConfirming ? "Saving…" : isRecordingPayment ? "Save payment" : "Confirm delivery"}</Button>
         </div>
       </section>
     </div>

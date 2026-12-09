@@ -4,6 +4,8 @@ import { db } from "../db";
 import { accounts_receivable, delivery_items, deliveries, drivers } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
 import { isIsoDate, todayIsoDate } from "../services/schedule-date";
+import { readFleetSettings } from "./trucks";
+import { estimatePallets } from "../../shared/api";
 
 export const getDriverSchedule: RequestHandler = async (req: AuthRequest, res) => {
   const unconfirmedOnly = req.query.scope === "unconfirmed";
@@ -54,12 +56,14 @@ export const getDriverSchedule: RequestHandler = async (req: AuthRequest, res) =
         },
       },
     });
+    const { avg_pallet_weight_kg } = await readFleetSettings();
     const runs = scheduledRuns
       .filter((run) => (run.driver_id ?? run.truck.driver_id) === driverId)
       .map(({ delivery_items: stops, ...run }) => ({
         ...run,
         delivery_items: stops.map(({ accounts_receivable: receivables, ...stop }) => ({
           ...stop,
+          invoice: stop.invoice && { ...stop.invoice, estimated_pallets: estimatePallets(stop.invoice.invoice_items, avg_pallet_weight_kg) },
           outstanding_amount: receivables.reduce((sum, record) => sum + Number(record.amount_due), 0),
         })),
       }))
