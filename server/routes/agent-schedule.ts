@@ -3,6 +3,8 @@ import type { RequestHandler } from "express";
 import { db } from "../db";
 import { accounts_receivable, agents, deliveries, receipt_payment_entries, receipts, trucks } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
+import { readFleetSettings } from "./trucks";
+import { estimatePallets } from "../../shared/api";
 
 export const getAgentSchedule: RequestHandler = async (req: AuthRequest, res) => {
   if (!process.env.DATABASE_URL) {
@@ -49,6 +51,7 @@ export const getAgentSchedule: RequestHandler = async (req: AuthRequest, res) =>
             invoice: {
               columns: { id: true, booking_id: true, receipt_number: true, total_amount: true, credit_applied_amount: true, agent_id: true },
               with: {
+                invoice_items: { columns: { qty_ordered: true, unit_weight_kg: true } },
                 agent: {
                   columns: { id: true, username: true },
                 },
@@ -93,6 +96,7 @@ export const getAgentSchedule: RequestHandler = async (req: AuthRequest, res) =>
       unverifiedByStop.set(row.stopId, (unverifiedByStop.get(row.stopId) ?? 0) + Number(row.amount));
     }
 
+    const { avg_pallet_weight_kg } = await readFleetSettings();
     const schedule = assignedDeliveries
       .filter((delivery) => delivery.delivery_items.length > 0)
       .map((delivery) => ({
@@ -109,6 +113,7 @@ export const getAgentSchedule: RequestHandler = async (req: AuthRequest, res) =>
                 receipt_number: stop.invoice.receipt_number,
                 total_amount: stop.invoice.total_amount,
                 credit_applied_amount: stop.invoice.credit_applied_amount,
+                estimated_pallets: estimatePallets(stop.invoice.invoice_items, avg_pallet_weight_kg),
               }
             : null,
           sale_agent: stop.invoice?.agent

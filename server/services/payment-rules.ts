@@ -2,19 +2,17 @@ import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { invoice_items } from "../db/schema";
 import { readFleetSettings } from "../routes/trucks";
+import { ONLINE_ONLY_PALLET_THRESHOLD, ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE, estimatePallets } from "../../shared/api";
 
-export const ONLINE_ONLY_PALLET_THRESHOLD = 1000;
-export const PARTIAL_PAYMENT_RATE = 0.5;
-export const ONLINE_PAYMENT_METHOD = "online";
+export { ONLINE_ONLY_PALLET_THRESHOLD, ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE };
 
 export async function estimateInvoicePallets(invoiceId: string): Promise<number> {
   const items = await db.select({
     qty_ordered: invoice_items.qty_ordered,
     unit_weight_kg: invoice_items.unit_weight_kg,
   }).from(invoice_items).where(eq(invoice_items.invoice_id, invoiceId));
-  const totalKg = items.reduce((sum, item) => sum + item.qty_ordered * Number(item.unit_weight_kg ?? 0), 0);
   const { avg_pallet_weight_kg } = await readFleetSettings();
-  return Math.ceil(totalKg / avg_pallet_weight_kg);
+  return estimatePallets(items, avg_pallet_weight_kg);
 }
 
 export function paymentRuleViolation(input: {
@@ -39,7 +37,7 @@ export function paymentRuleViolation(input: {
   if (cumulativeCents !== downpaymentCents) {
     return `A partial payment must be exactly 50% of the order total (₱${(downpaymentCents / 100).toFixed(2)})`;
   }
-  if (!reference?.trim()) {
+  if (!input.reference?.trim()) {
     return "A payment reference number is required for a partial payment";
   }
   return null;

@@ -577,6 +577,8 @@ export interface Invoice {
   prepared_by?: string | null;
   invoice_items?: InvoiceItem[];
   booking?: Booking;
+  /** Pallets the order fills by weight; drives the online-only payment rule. */
+  estimated_pallets?: number;
   created_at: string;
   updated_at: string;
 }
@@ -669,6 +671,8 @@ export interface UnverifiedPayment {
   agent_name?: string | null;
   /** Bank transfer or check reference typed when the payment was recorded. */
   payment_reference?: string | null;
+  /** Official receipt number, issued when Accounting verifies the payment. */
+  official_receipt_number?: string | null;
 }
 
 /** One row of GET /api/payments/agents: an agent account (user id) Accounting can filter payments by. */
@@ -682,6 +686,18 @@ export const PAYMENT_METHODS_NEEDING_CLEARANCE = ["bank_transfer", "check"] as c
 
 export function paymentNeedsClearance(method: string | null | undefined): boolean {
   return PAYMENT_METHODS_NEEDING_CLEARANCE.some((value) => value === method);
+}
+
+/** Orders of at least this many pallets can only be paid online. */
+export const ONLINE_ONLY_PALLET_THRESHOLD = 1000;
+/** A partial payment is always exactly this share of the order total. */
+export const PARTIAL_PAYMENT_RATE = 0.5;
+export const ONLINE_PAYMENT_METHOD = "online";
+
+/** Pallets an invoice fills by weight; the online-only payment rule is judged on this. */
+export function estimatePallets(items: { qty_ordered: number; unit_weight_kg?: string | number | null }[], avgPalletWeightKg: number): number {
+  const totalKg = items.reduce((sum, item) => sum + item.qty_ordered * Number(item.unit_weight_kg ?? 0), 0);
+  return Math.ceil(totalKg / avgPalletWeightKg);
 }
 
 // Delivery types

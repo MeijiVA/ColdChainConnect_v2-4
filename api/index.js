@@ -91,6 +91,7 @@ var schema_exports = /* @__PURE__ */ __exportAll({
 	agent_returns: () => agent_returns,
 	agents: () => agents,
 	agentsRelations: () => agentsRelations,
+	app_settings: () => app_settings,
 	auditLogsRelations: () => auditLogsRelations,
 	audit_logs: () => audit_logs,
 	batchPalletsRelations: () => batchPalletsRelations,
@@ -333,9 +334,23 @@ var trucks = pgTable("trucks", {
 	driver_id: text("driver_id").references(() => drivers.id),
 	agent_id: text("agent_id").references(() => agents.id, { onDelete: "set null" }),
 	status: truckStatusEnum("status").default("available"),
+	truck_type: text("truck_type"),
+	wheels: integer("wheels"),
+	max_payload_kg: integer("max_payload_kg"),
+	max_pallet_slots: integer("max_pallet_slots"),
+	reefer_temp_range: text("reefer_temp_range"),
+	estimated_trip_cost: decimal("estimated_trip_cost", {
+		precision: 12,
+		scale: 2
+	}),
 	created_at: timestamp("created_at").defaultNow().notNull(),
 	updated_at: timestamp("updated_at").defaultNow().notNull()
 }, (table) => [index("trucks_driver_id_idx").on(table.driver_id), index("trucks_agent_id_idx").on(table.agent_id)]);
+var app_settings = pgTable("app_settings", {
+	key: text("key").primaryKey(),
+	value: text("value").notNull(),
+	updated_at: timestamp("updated_at").defaultNow().notNull()
+});
 var bookings = pgTable("bookings", {
 	id: text("id").primaryKey(),
 	customer_id: text("customer_id").notNull().references(() => customers.id),
@@ -529,6 +544,7 @@ var receipt_payment_entries = pgTable("receipt_payment_entries", {
 	verified_by: text("verified_by").references(() => users.id),
 	verified_at: timestamp("verified_at"),
 	verification_remarks: text("verification_remarks"),
+	official_receipt_number: text("official_receipt_number").unique(),
 	created_at: timestamp("created_at").defaultNow().notNull()
 }, (table) => [index("receipt_payment_entries_receipt_id_idx").on(table.receipt_id), index("receipt_payment_entries_verified_at_idx").on(table.verified_at)]);
 var accounts_receivable = pgTable("accounts_receivable", {
@@ -915,9 +931,6 @@ z.object({
 	username: z.string().min(1, "Username is required"),
 	password: z.string().min(1, "Password is required")
 });
-function totalDiscountRate(discounts) {
-	return (discounts ?? []).reduce((sum, discount) => sum + Number(discount.rate), 0);
-}
 var CreateCustomerSchema = z.object({
 	store_name: z.string().min(1, "Store name is required"),
 	location: z.string().min(1, "Location is required"),
@@ -1035,8 +1048,22 @@ var CreateTruckSchema = z.object({
 		"available",
 		"in_transit",
 		"maintenance"
-	]).default("available")
+	]).default("available"),
+	truck_type: z.string().trim().max(60).nullable().optional(),
+	wheels: z.union([
+		z.literal(4),
+		z.literal(6),
+		z.literal(10)
+	]).nullable().optional(),
+	max_payload_kg: z.number().int().positive().nullable().optional(),
+	max_pallet_slots: z.number().int().positive().nullable().optional(),
+	reefer_temp_range: z.string().trim().max(60).nullable().optional(),
+	estimated_trip_cost: z.number().nonnegative().nullable().optional()
 });
+var UpdateFleetSettingsSchema = z.object({
+	avg_pallet_weight_kg: z.number().int().positive().optional(),
+	min_truck_utilization_percent: z.number().int().min(1).max(100).optional()
+}).refine((settings) => settings.avg_pallet_weight_kg !== void 0 || settings.min_truck_utilization_percent !== void 0, "Nothing to update");
 var UpdateTruckSchema = CreateTruckSchema.partial();
 var CreateBookingItemSchema = z.object({
 	product_id: z.string().min(1, "Product ID is required"),
@@ -1074,10 +1101,20 @@ var CreateExpenseSchema = z.object({
 	amount: z.string().regex(/^\d{1,10}(\.\d{1,2})?$/, "Amount must be a positive decimal with up to 2 places").refine((value) => Number(value) > 0, "Amount must be greater than zero")
 });
 z.object({ reject_reason: z.string().min(1, "A reason is required to reject an expense") });
+var MAINTENANCE_EXPENSE_CATEGORY = "Maintenance";
 /** Payment methods that need a clearance remark before Accounting can verify them. */
 var PAYMENT_METHODS_NEEDING_CLEARANCE = ["bank_transfer", "check"];
 function paymentNeedsClearance(method) {
 	return PAYMENT_METHODS_NEEDING_CLEARANCE.some((value) => value === method);
+}
+/** Orders of at least this many pallets can only be paid online. */
+var ONLINE_ONLY_PALLET_THRESHOLD = 1e3;
+/** A partial payment is always exactly this share of the order total. */
+var PARTIAL_PAYMENT_RATE = .5;
+/** Pallets an invoice fills by weight; the online-only payment rule is judged on this. */
+function estimatePallets(items, avgPalletWeightKg) {
+	const totalKg = items.reduce((sum, item) => sum + item.qty_ordered * Number(item.unit_weight_kg ?? 0), 0);
+	return Math.ceil(totalKg / avgPalletWeightKg);
 }
 var CreateDeliveryItemSchema = z.object({
 	invoice_id: z.string().min(1, "Invoice ID is required"),
@@ -2686,10 +2723,147 @@ function todayIsoDate(now = /* @__PURE__ */ new Date()) {
 	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 //#endregion
+//#region server/routes/trucks.ts
+var listTrucks = async (_req, res) => {
+	try {
+		if (!process.env.DATABASE_URL) return res.json([...demoTrucks].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
+		const allTrucks = await db.query.trucks.findMany({ orderBy: [desc(trucks.created_at)] });
+		const inTransitRows = await db.selectDistinct({ truck_id: deliveries.truck_id }).from(deliveries).where(eq(deliveries.status, "in_transit"));
+		const inTransitTruckIds = new Set(inTransitRows.map((row) => row.truck_id));
+		res.json(allTrucks.map((truck) => ({
+			...truck,
+			status: truck.status === "maintenance" ? "maintenance" : inTransitTruckIds.has(truck.id) ? "in_transit" : "available"
+		})));
+	} catch (error) {
+		console.error("Error fetching trucks:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+var createTruck = async (req, res) => {
+	const parsed = CreateTruckSchema.safeParse(req.body);
+	if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+	const { license_plate, district, driver_id, agent_id, truck_type, wheels, max_payload_kg, max_pallet_slots, reefer_temp_range, estimated_trip_cost } = parsed.data;
+	try {
+		const id = randomUUID();
+		await db.insert(trucks).values({
+			id,
+			license_plate,
+			district,
+			driver_id,
+			agent_id: agent_id ?? null,
+			status: "available",
+			truck_type: truck_type ?? null,
+			wheels: wheels ?? null,
+			max_payload_kg: max_payload_kg ?? null,
+			max_pallet_slots: max_pallet_slots ?? null,
+			reefer_temp_range: reefer_temp_range ?? null,
+			estimated_trip_cost: estimated_trip_cost == null ? null : String(estimated_trip_cost)
+		});
+		const newTruck = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
+		if (req.user) await logAction(req.user.userId, "create", "truck", id, void 0, newTruck);
+		res.status(201).json(newTruck);
+	} catch (error) {
+		console.error("Error creating truck:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+var updateTruck = async (req, res) => {
+	const { id } = req.params;
+	const parsed = UpdateTruckSchema.safeParse(req.body);
+	if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+	const { license_plate, district, driver_id, agent_id, status, truck_type, wheels, max_payload_kg, max_pallet_slots, reefer_temp_range, estimated_trip_cost } = parsed.data;
+	try {
+		const existing = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
+		if (!existing) return res.status(404).json({ error: "Truck not found" });
+		await db.update(trucks).set({
+			license_plate: license_plate || existing.license_plate,
+			district: district || existing.district,
+			driver_id: driver_id ?? existing.driver_id,
+			agent_id: agent_id === void 0 ? existing.agent_id : agent_id,
+			status: status || existing.status,
+			truck_type: truck_type === void 0 ? existing.truck_type : truck_type,
+			wheels: wheels === void 0 ? existing.wheels : wheels,
+			max_payload_kg: max_payload_kg === void 0 ? existing.max_payload_kg : max_payload_kg,
+			max_pallet_slots: max_pallet_slots === void 0 ? existing.max_pallet_slots : max_pallet_slots,
+			reefer_temp_range: reefer_temp_range === void 0 ? existing.reefer_temp_range : reefer_temp_range,
+			estimated_trip_cost: estimated_trip_cost === void 0 ? existing.estimated_trip_cost : estimated_trip_cost == null ? null : String(estimated_trip_cost),
+			updated_at: /* @__PURE__ */ new Date()
+		}).where(eq(trucks.id, id));
+		const updated = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
+		if (req.user) await logAction(req.user.userId, "update", "truck", id, existing, updated);
+		res.json(updated);
+	} catch (error) {
+		console.error("Error updating truck:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+var FLEET_SETTING_DEFAULTS = {
+	avg_pallet_weight_kg: 500,
+	min_truck_utilization_percent: 50
+};
+async function readFleetSettings() {
+	const rows = await db.query.app_settings.findMany({ where: inArray(app_settings.key, Object.keys(FLEET_SETTING_DEFAULTS)) });
+	const stored = new Map(rows.map((row) => [row.key, Number(row.value)]));
+	return {
+		avg_pallet_weight_kg: stored.get("avg_pallet_weight_kg") ?? FLEET_SETTING_DEFAULTS.avg_pallet_weight_kg,
+		min_truck_utilization_percent: stored.get("min_truck_utilization_percent") ?? FLEET_SETTING_DEFAULTS.min_truck_utilization_percent
+	};
+}
+var getFleetSettings = async (_req, res) => {
+	try {
+		res.json(await readFleetSettings());
+	} catch (error) {
+		console.error("Error fetching fleet settings:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+var updateFleetSettings = async (req, res) => {
+	const parsed = UpdateFleetSettingsSchema.safeParse(req.body);
+	if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+	const updates = Object.entries(parsed.data).filter((entry) => entry[1] !== void 0);
+	try {
+		await db.transaction(async (tx) => {
+			for (const [key, numeric] of updates) {
+				const value = String(numeric);
+				await tx.insert(app_settings).values({
+					key,
+					value
+				}).onConflictDoUpdate({
+					target: app_settings.key,
+					set: {
+						value,
+						updated_at: /* @__PURE__ */ new Date()
+					}
+				});
+			}
+		});
+		const settings = await readFleetSettings();
+		if (req.user) await logAction(req.user.userId, "update", "fleet_settings", updates.map(([key]) => key).join(","), void 0, { ...settings });
+		res.json(settings);
+	} catch (error) {
+		console.error("Error updating fleet settings:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+var deleteTruck = async (req, res) => {
+	const { id } = req.params;
+	try {
+		const existing = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
+		if (!existing) return res.status(404).json({ error: "Truck not found" });
+		await db.delete(trucks).where(eq(trucks.id, id));
+		if (req.user) await logAction(req.user.userId, "delete", "truck", id, existing, void 0);
+		res.json({ message: "Truck deleted" });
+	} catch (error) {
+		console.error("Error deleting truck:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+//#endregion
 //#region server/routes/driver-schedule.ts
 var getDriverSchedule = async (req, res) => {
+	const unconfirmedOnly = req.query.scope === "unconfirmed";
 	const date = typeof req.query.date === "string" ? req.query.date : todayIsoDate();
-	if (!isIsoDate(date)) return res.status(400).json({ error: "date must be YYYY-MM-DD" });
+	if (!unconfirmedOnly && !isIsoDate(date)) return res.status(400).json({ error: "date must be YYYY-MM-DD" });
 	try {
 		let driverId;
 		if (req.user?.role === "driver") {
@@ -2708,25 +2882,34 @@ var getDriverSchedule = async (req, res) => {
 			}
 		});
 		if (!driver) return res.status(404).json({ error: "Driver not found" });
-		const runs = (await db.query.deliveries.findMany({
-			where: eq(deliveries.scheduled_date, date),
+		const scheduledRuns = await db.query.deliveries.findMany({
+			where: unconfirmedOnly ? isNotNull(deliveries.scheduled_date) : eq(deliveries.scheduled_date, date),
 			with: {
 				truck: true,
-				delivery_items: { with: {
-					destination_customer: true,
-					invoice: { with: { invoice_items: true } },
-					accounts_receivable: { where: eq(accounts_receivable.status, "outstanding") }
-				} }
+				delivery_items: {
+					where: unconfirmedOnly ? ne(delivery_items.status, "completed") : void 0,
+					with: {
+						destination_customer: true,
+						invoice: { with: { invoice_items: true } },
+						accounts_receivable: { where: eq(accounts_receivable.status, "outstanding") }
+					}
+				}
 			}
-		})).filter((run) => (run.driver_id ?? run.truck.driver_id) === driverId).map(({ delivery_items: stops, ...run }) => ({
+		});
+		const { avg_pallet_weight_kg } = await readFleetSettings();
+		const runs = scheduledRuns.filter((run) => (run.driver_id ?? run.truck.driver_id) === driverId).map(({ delivery_items: stops, ...run }) => ({
 			...run,
 			delivery_items: stops.map(({ accounts_receivable: receivables, ...stop }) => ({
 				...stop,
+				invoice: stop.invoice && {
+					...stop.invoice,
+					estimated_pallets: estimatePallets(stop.invoice.invoice_items, avg_pallet_weight_kg)
+				},
 				outstanding_amount: receivables.reduce((sum, record) => sum + Number(record.amount_due), 0)
 			}))
-		}));
+		})).filter((run) => !unconfirmedOnly || run.delivery_items.length > 0);
 		res.json({
-			date,
+			date: unconfirmedOnly ? null : date,
 			driver,
 			deliveries: runs
 		});
@@ -2802,6 +2985,10 @@ var getAgentSchedule = async (req, res) => {
 							agent_id: true
 						},
 						with: {
+							invoice_items: { columns: {
+								qty_ordered: true,
+								unit_weight_kg: true
+							} },
 							agent: { columns: {
 								id: true,
 								username: true
@@ -2838,18 +3025,28 @@ var getAgentSchedule = async (req, res) => {
 			}
 		}) : [];
 		const fullNameByUserId = new Map(saleAgentProfiles.map((p) => [p.user_id, p.full_name?.trim() || null]));
+		const stopIds = assignedDeliveries.flatMap((d) => d.delivery_items.map((s) => s.id));
+		const unverifiedRows = stopIds.length ? await db.select({
+			stopId: receipts.delivery_item_id,
+			amount: receipt_payment_entries.amount
+		}).from(receipt_payment_entries).innerJoin(receipts, eq(receipts.id, receipt_payment_entries.receipt_id)).where(and(inArray(receipts.delivery_item_id, stopIds), isNull(receipt_payment_entries.verified_at))) : [];
+		const unverifiedByStop = /* @__PURE__ */ new Map();
+		for (const row of unverifiedRows) unverifiedByStop.set(row.stopId, (unverifiedByStop.get(row.stopId) ?? 0) + Number(row.amount));
+		const { avg_pallet_weight_kg } = await readFleetSettings();
 		const schedule = assignedDeliveries.filter((delivery) => delivery.delivery_items.length > 0).map((delivery) => ({
 			...delivery,
 			driver: delivery.driver ?? delivery.truck?.driver ?? null,
 			delivery_items: delivery.delivery_items.map((stop) => ({
 				...stop,
 				outstanding_amount: stop.accounts_receivable.reduce((sum, record) => sum + Number(record.amount_due), 0),
+				unverified_amount: unverifiedByStop.get(stop.id) ?? 0,
 				invoice: stop.invoice ? {
 					id: stop.invoice.id,
 					booking_id: stop.invoice.booking_id,
 					receipt_number: stop.invoice.receipt_number,
 					total_amount: stop.invoice.total_amount,
-					credit_applied_amount: stop.invoice.credit_applied_amount
+					credit_applied_amount: stop.invoice.credit_applied_amount,
+					estimated_pallets: estimatePallets(stop.invoice.invoice_items, avg_pallet_weight_kg)
 				} : null,
 				sale_agent: stop.invoice?.agent ? {
 					...stop.invoice.agent,
@@ -3011,82 +3208,6 @@ var setAgentArchived = async (req, res) => {
 	}
 };
 //#endregion
-//#region server/routes/trucks.ts
-var listTrucks = async (_req, res) => {
-	try {
-		if (!process.env.DATABASE_URL) return res.json([...demoTrucks].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
-		const allTrucks = await db.query.trucks.findMany({ orderBy: [desc(trucks.created_at)] });
-		const inTransitRows = await db.selectDistinct({ truck_id: deliveries.truck_id }).from(deliveries).where(eq(deliveries.status, "in_transit"));
-		const inTransitTruckIds = new Set(inTransitRows.map((row) => row.truck_id));
-		res.json(allTrucks.map((truck) => ({
-			...truck,
-			status: truck.status === "maintenance" ? "maintenance" : inTransitTruckIds.has(truck.id) ? "in_transit" : "available"
-		})));
-	} catch (error) {
-		console.error("Error fetching trucks:", error);
-		res.status(500).json({ error: "Internal server error" });
-	}
-};
-var createTruck = async (req, res) => {
-	const parsed = CreateTruckSchema.safeParse(req.body);
-	if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-	const { license_plate, district, driver_id, agent_id } = parsed.data;
-	try {
-		const id = randomUUID();
-		await db.insert(trucks).values({
-			id,
-			license_plate,
-			district,
-			driver_id,
-			agent_id: agent_id ?? null,
-			status: "available"
-		});
-		const newTruck = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
-		if (req.user) await logAction(req.user.userId, "create", "truck", id, void 0, newTruck);
-		res.status(201).json(newTruck);
-	} catch (error) {
-		console.error("Error creating truck:", error);
-		res.status(500).json({ error: "Internal server error" });
-	}
-};
-var updateTruck = async (req, res) => {
-	const { id } = req.params;
-	const parsed = UpdateTruckSchema.safeParse(req.body);
-	if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-	const { license_plate, district, driver_id, agent_id, status } = parsed.data;
-	try {
-		const existing = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
-		if (!existing) return res.status(404).json({ error: "Truck not found" });
-		await db.update(trucks).set({
-			license_plate: license_plate || existing.license_plate,
-			district: district || existing.district,
-			driver_id: driver_id ?? existing.driver_id,
-			agent_id: agent_id === void 0 ? existing.agent_id : agent_id,
-			status: status || existing.status,
-			updated_at: /* @__PURE__ */ new Date()
-		}).where(eq(trucks.id, id));
-		const updated = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
-		if (req.user) await logAction(req.user.userId, "update", "truck", id, existing, updated);
-		res.json(updated);
-	} catch (error) {
-		console.error("Error updating truck:", error);
-		res.status(500).json({ error: "Internal server error" });
-	}
-};
-var deleteTruck = async (req, res) => {
-	const { id } = req.params;
-	try {
-		const existing = await db.query.trucks.findFirst({ where: eq(trucks.id, id) });
-		if (!existing) return res.status(404).json({ error: "Truck not found" });
-		await db.delete(trucks).where(eq(trucks.id, id));
-		if (req.user) await logAction(req.user.userId, "delete", "truck", id, existing, void 0);
-		res.json({ message: "Truck deleted" });
-	} catch (error) {
-		console.error("Error deleting truck:", error);
-		res.status(500).json({ error: "Internal server error" });
-	}
-};
-//#endregion
 //#region server/services/credit-rules.ts
 function evaluateCreditRules(state) {
 	const violations = [];
@@ -3107,10 +3228,7 @@ function evaluateCreditRules(state) {
 //#region server/services/customer-credit.ts
 var DAY_MS$4 = 864e5;
 async function loadCustomerCredit(customerId, now = /* @__PURE__ */ new Date()) {
-	const customer = await db.query.customers.findFirst({
-		where: eq(customers.id, customerId),
-		with: { discounts: true }
-	});
+	const customer = await db.query.customers.findFirst({ where: eq(customers.id, customerId) });
 	if (!customer) return null;
 	const termsDays = customer.credit_terms_days;
 	const arRows = await db.query.accounts_receivable.findMany({ where: eq(accounts_receivable.customer_id, customerId) });
@@ -3148,10 +3266,10 @@ async function loadCustomerCredit(customerId, now = /* @__PURE__ */ new Date()) 
 			oldestOverdueDays,
 			undeliveredInvoiceTotal
 		},
-		discountRate: totalDiscountRate(customer.discounts)
+		discountRate: 0
 	};
 }
-async function estimateOrderTotal(items, discountRate) {
+async function estimateOrderTotal(items, _discountRate) {
 	const productIds = [...new Set(items.map((item) => item.product_id))];
 	if (productIds.length === 0) return 0;
 	const productRows = await db.select({
@@ -3159,8 +3277,7 @@ async function estimateOrderTotal(items, discountRate) {
 		price: products.price
 	}).from(products).where(inArray(products.id, productIds));
 	const priceById = new Map(productRows.map((p) => [p.id, Number(p.price)]));
-	const gross = items.reduce((sum, item) => sum + (priceById.get(item.product_id) ?? 0) * Number(item.qty_ordered), 0);
-	return gross - gross * discountRate;
+	return items.reduce((sum, item) => sum + (priceById.get(item.product_id) ?? 0) * Number(item.qty_ordered), 0);
 }
 //#endregion
 //#region server/services/agent-bookings.ts
@@ -3290,8 +3407,11 @@ async function lockStockForProducts(executor, productIds) {
 	if (productIds.length === 0) return;
 	await executor.select({ id: pallet_items.id }).from(pallet_items).innerJoin(batch_pallets, eq(pallet_items.pallet_id, batch_pallets.id)).innerJoin(inventory_batches, eq(batch_pallets.batch_id, inventory_batches.id)).where(and(eq(inventory_batches.is_archived, false), inArray(pallet_items.product_id, productIds))).orderBy(pallet_items.id).for("update");
 }
-async function getAvailableUnitsBySource(executor, stockItems, excludeBookingId) {
-	if (stockItems.length === 0) return /* @__PURE__ */ new Map();
+async function getSourceAvailability(executor, stockItems, excludeBookingId) {
+	if (stockItems.length === 0) return {
+		availableBySource: /* @__PURE__ */ new Map(),
+		heldBySource: /* @__PURE__ */ new Map()
+	};
 	const sourceIds = stockItems.map((item) => item.id);
 	const productIds = [...new Set(stockItems.map((item) => item.product_id))];
 	const [palletRows, reservedByProduct] = await Promise.all([executor.select({
@@ -3299,9 +3419,16 @@ async function getAvailableUnitsBySource(executor, stockItems, excludeBookingId)
 		quantity: sql`sum(${order_pallet_items.qty_units})::int`
 	}).from(order_pallet_items).innerJoin(order_pallets, eq(order_pallet_items.pallet_id, order_pallets.id)).where(and(ne(order_pallets.status, "shipped"), inArray(order_pallet_items.batch_item_id, sourceIds))).groupBy(order_pallet_items.batch_item_id), getReservedUnitsByProduct(executor, productIds, excludeBookingId)]);
 	const availableBySource = applyReservationsToSourceItems(stockItems, new Map(palletRows.map((row) => [row.sourceItemId, row.quantity])), reservedByProduct);
+	const heldBySource = new Map(stockItems.map((item) => [item.id, Math.max(0, item.qty_units - (availableBySource.get(item.id) ?? 0))]));
 	const today = todayInManila();
 	for (const item of stockItems) if (item.expiration_date && item.expiration_date < today) availableBySource.set(item.id, 0);
-	return availableBySource;
+	return {
+		availableBySource,
+		heldBySource
+	};
+}
+async function getAvailableUnitsBySource(executor, stockItems, excludeBookingId) {
+	return (await getSourceAvailability(executor, stockItems, excludeBookingId)).availableBySource;
 }
 async function getAvailableUnitsBySourceForProducts(executor, productIds, excludeBookingId) {
 	if (productIds.length === 0) return /* @__PURE__ */ new Map();
@@ -3357,6 +3484,47 @@ async function convertBookingReservationsTx(executor, bookingId, actorId) {
 		updated_by: actorId,
 		updated_at: /* @__PURE__ */ new Date()
 	}).where(and(eq(order_item_reservations.booking_id, bookingId), eq(order_item_reservations.status, "reserved")));
+}
+//#endregion
+//#region server/services/minimum-order.ts
+function evaluateMinimumOrder(input) {
+	const fraction = input.percent / 100;
+	const pallets = Math.ceil(input.orderKg / input.avgPalletWeightKg);
+	const minPallets = Math.ceil(fraction * input.truck.max_pallet_slots);
+	const minKg = Math.ceil(fraction * input.truck.max_payload_kg);
+	if (pallets >= minPallets || input.orderKg >= minKg) return null;
+	return {
+		pallets,
+		kg: Math.round(input.orderKg * 100) / 100,
+		minPallets,
+		minKg,
+		percent: input.percent,
+		truck: input.truck
+	};
+}
+async function findMinimumOrderShortfall(items) {
+	const activeTruck = await db.query.trucks.findFirst({
+		where: and(or(isNull(trucks.status), ne(trucks.status, "maintenance")), isNotNull(trucks.max_pallet_slots), isNotNull(trucks.max_payload_kg)),
+		orderBy: [asc(trucks.max_pallet_slots), asc(trucks.max_payload_kg)]
+	});
+	if (!activeTruck || activeTruck.max_pallet_slots == null || activeTruck.max_payload_kg == null) return null;
+	const settings = await readFleetSettings();
+	const productIds = [...new Set(items.map((item) => item.product_id))];
+	const weightRows = await db.select({
+		id: products.id,
+		weight: products.weight
+	}).from(products).where(inArray(products.id, productIds));
+	const weightById = new Map(weightRows.map((row) => [row.id, Number(row.weight ?? 0)]));
+	return evaluateMinimumOrder({
+		orderKg: items.reduce((sum, item) => sum + item.qty_ordered * (weightById.get(item.product_id) ?? 0), 0),
+		avgPalletWeightKg: settings.avg_pallet_weight_kg,
+		percent: settings.min_truck_utilization_percent,
+		truck: {
+			license_plate: activeTruck.license_plate,
+			max_pallet_slots: activeTruck.max_pallet_slots,
+			max_payload_kg: activeTruck.max_payload_kg
+		}
+	});
 }
 //#endregion
 //#region server/routes/bookings.ts
@@ -3448,6 +3616,12 @@ var createBooking = async (req, res) => {
 			if (!customer?.district || !districts.includes(customer.district)) return res.status(403).json({ error: "You can only create orders for customers in your assigned districts" });
 		} else orderCreatorId = await getDistrictAgentUserId(customer?.district) ?? req.user.userId;
 		if (items.some((item) => !item?.product_id || !Number.isInteger(Number(item.qty_ordered)) || Number(item.qty_ordered) <= 0)) return res.status(400).json({ error: "Each item needs a product_id and a positive integer qty_ordered" });
+		const shortfall = await findMinimumOrderShortfall(items);
+		if (shortfall) return res.status(400).json({
+			error: `This order is below the minimum viable load: at least ${shortfall.minPallets} pallets or ${shortfall.minKg.toLocaleString("en-US")} kg is needed (${shortfall.percent}% of ${shortfall.truck.license_plate}, the smallest active truck). This order is about ${shortfall.pallets} pallets and ${shortfall.kg.toLocaleString("en-US")} kg.`,
+			code: "ORDER_BELOW_MINIMUM",
+			shortfall
+		});
 		const credit = await loadCustomerCredit(customer_id);
 		if (!credit) return res.status(404).json({ error: "Customer not found" });
 		const newOrderAmount = await estimateOrderTotal(items, credit.discountRate);
@@ -3745,7 +3919,7 @@ async function createInvoiceAfterPicking(bookingId) {
 		const booking = await tx.query.bookings.findFirst({
 			where: eq(bookings.id, bookingId),
 			with: {
-				customer: { with: { discounts: true } },
+				customer: true,
 				booking_items: { with: { product: true } },
 				creator: true,
 				order_pallets: { with: { items: true } }
@@ -3780,7 +3954,7 @@ async function createInvoiceAfterPicking(bookingId) {
 			where: eq(agents.user_id, booking.created_by),
 			columns: { full_name: true }
 		}))?.full_name?.trim() || booking.creator?.username || "";
-		const discountRate = totalDiscountRate(booking.customer?.discounts);
+		const discountRate = 0;
 		const lineItems = booking.booking_items.map((item) => {
 			const unitPrice = Number.parseFloat(item.product?.price ?? "0");
 			return {
@@ -3795,8 +3969,8 @@ async function createInvoiceAfterPicking(bookingId) {
 			};
 		});
 		const gross = lineItems.reduce((sum, item) => sum + item.amount, 0);
-		const discountAmount = gross * discountRate;
-		const totalAmountCents = Math.round((gross - discountAmount) * 100);
+		const discountAmount = 0;
+		const totalAmountCents = Math.round(gross * 100);
 		const invoiceId = randomUUID();
 		const availableCredits = await tx.select().from(accounts_receivable).where(and(eq(accounts_receivable.customer_id, booking.customer_id), eq(accounts_receivable.credit_type, "overpayment"), eq(accounts_receivable.status, "outstanding"), lt(accounts_receivable.amount_due, "0"))).orderBy(asc(accounts_receivable.created_at), asc(accounts_receivable.id)).for("update");
 		let remainingInvoiceCents = totalAmountCents;
@@ -3894,7 +4068,7 @@ var listInvoices = async (req, res) => {
 		const { status, payment_status, unpaid } = req.query;
 		const scope = await agentInvoiceFilter(req, invoices.id);
 		if (scope.none) return res.json([]);
-		let result = (await db.query.invoices.findMany({
+		const allInvoices = await db.query.invoices.findMany({
 			where: scope.where,
 			orderBy: [desc(invoices.created_at)],
 			with: {
@@ -3905,15 +4079,22 @@ var listInvoices = async (req, res) => {
 				},
 				booking: { with: {
 					customer: true,
-					booking_items: { with: { product: true } }
+					booking_items: { with: { product: true } },
+					order_pallets: { columns: {
+						id: true,
+						status: true
+					} }
 				} }
 			}
-		})).map((invoice) => {
+		});
+		const { avg_pallet_weight_kg } = await readFleetSettings();
+		let result = allInvoices.map((invoice) => {
 			const fullName = invoice.agent?.agents.find((profile) => profile.full_name?.trim())?.full_name?.trim();
 			const { agent, ...invoiceData } = invoice;
 			return {
 				...invoiceData,
-				prepared_by: fullName || invoice.prepared_by
+				prepared_by: fullName || invoice.prepared_by,
+				estimated_pallets: estimatePallets(invoice.invoice_items, avg_pallet_weight_kg)
 			};
 		});
 		if (status) result = result.filter((i) => i.status === status);
@@ -4058,7 +4239,7 @@ var listDeliveries = async (req, res) => {
 	}
 };
 var createDelivery = async (req, res) => {
-	const { truck_id, destinations, driver_id, scheduled_date, scheduled_time } = req.body;
+	const { truck_id, destinations, driver_id, scheduled_date, scheduled_time, capacity_override } = req.body;
 	if (!truck_id || !Array.isArray(destinations) || destinations.length === 0) return res.status(400).json({ error: "Truck ID and destinations array are required" });
 	if (scheduled_date !== void 0 && (typeof scheduled_date !== "string" || !isIsoDate(scheduled_date))) return res.status(400).json({ error: "scheduled_date must be YYYY-MM-DD" });
 	if (scheduled_time !== void 0 && (typeof scheduled_time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(scheduled_time))) return res.status(400).json({ error: "scheduled_time must be HH:MM" });
@@ -4086,6 +4267,23 @@ var createDelivery = async (req, res) => {
 		}))?.id ?? null;
 		const runDate = scheduled_date ?? todayIsoDate();
 		const openRun = await db.query.deliveries.findFirst({ where: and(eq(deliveries.truck_id, truck_id), eq(deliveries.scheduled_date, runDate), eq(deliveries.status, "pending"), resolvedAgentId ? eq(deliveries.agent_id, resolvedAgentId) : isNull(deliveries.agent_id)) });
+		const existingRunInvoiceIds = openRun ? (await db.select({ invoice_id: delivery_items.invoice_id }).from(delivery_items).where(eq(delivery_items.delivery_id, openRun.id))).map((item) => item.invoice_id) : [];
+		const loadInvoiceIds = [...new Set([...existingRunInvoiceIds, ...invoiceIds])];
+		const loadInvoices = await db.select({ booking_id: invoices.booking_id }).from(invoices).where(inArray(invoices.id, loadInvoiceIds));
+		const bookingIds = [...new Set(loadInvoices.map((invoice) => invoice.booking_id))];
+		const palletCount = (bookingIds.length ? await db.select({ order_id: order_pallets.order_id }).from(order_pallets).where(and(inArray(order_pallets.order_id, bookingIds), ne(order_pallets.status, "shipped"))) : []).length;
+		const totalKg = palletCount * (await readFleetSettings()).avg_pallet_weight_kg;
+		const overPallets = truck.max_pallet_slots != null && palletCount > truck.max_pallet_slots;
+		const overWeight = truck.max_payload_kg != null && totalKg > truck.max_payload_kg;
+		const adminOverride = req.user?.role === "admin" && capacity_override === true;
+		if ((overPallets || overWeight) && !adminOverride) return res.status(409).json({
+			error: "This run is over the truck's capacity. An admin can override it.",
+			code: "TRUCK_OVER_CAPACITY",
+			pallets: palletCount,
+			max_pallet_slots: truck.max_pallet_slots,
+			total_kg: totalKg,
+			max_payload_kg: truck.max_payload_kg
+		});
 		const deliveryId = openRun?.id ?? randomUUID();
 		if (openRun) {
 			if (scheduled_time !== void 0) await db.update(deliveries).set({ scheduled_time }).where(eq(deliveries.id, deliveryId));
@@ -4212,6 +4410,26 @@ var assignDelivery = async (req, res) => {
 	}
 };
 //#endregion
+//#region server/services/payment-rules.ts
+async function estimateInvoicePallets(invoiceId) {
+	const items = await db.select({
+		qty_ordered: invoice_items.qty_ordered,
+		unit_weight_kg: invoice_items.unit_weight_kg
+	}).from(invoice_items).where(eq(invoice_items.invoice_id, invoiceId));
+	const { avg_pallet_weight_kg } = await readFleetSettings();
+	return estimatePallets(items, avg_pallet_weight_kg);
+}
+function paymentRuleViolation(input) {
+	if (input.paymentCents <= 0) return null;
+	if (input.estimatedPallets >= 1e3 && input.method !== "online") return `Orders of ${ONLINE_ONLY_PALLET_THRESHOLD.toLocaleString("en-PH")} pallets or more can only be paid online`;
+	const cumulativeCents = input.priorCollectedCents + input.paymentCents;
+	if (input.amountDueCents - cumulativeCents <= 0) return null;
+	const downpaymentCents = Math.round(input.amountDueCents * PARTIAL_PAYMENT_RATE);
+	if (cumulativeCents !== downpaymentCents) return `A partial payment must be exactly 50% of the order total (₱${(downpaymentCents / 100).toFixed(2)})`;
+	if (!input.reference?.trim()) return "A payment reference number is required for a partial payment";
+	return null;
+}
+//#endregion
 //#region server/routes/receipts.ts
 var listReceipts = async (req, res) => {
 	try {
@@ -4231,6 +4449,25 @@ var PaymentConflict = class extends Error {
 		this.status = status;
 	}
 };
+function newReceiptNumber(prefix = "OR") {
+	return `${prefix}-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10).replace(/-/g, "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
+}
+async function issueReceipt(tx, values) {
+	const [receipt] = await tx.insert(receipts).values({
+		id: randomUUID(),
+		receipt_number: values.receiptNumber,
+		delivery_item_id: values.itemId,
+		customer_id: values.customerId,
+		truck_id: values.truckId,
+		invoice_id: values.invoiceId,
+		confirmed_by: values.confirmedBy,
+		notes: values.notes,
+		payment_reference: values.paymentReference,
+		cash_collected_amount: values.cashCollectedAmount,
+		confirmed_at: values.confirmedAt
+	}).returning();
+	return receipt;
+}
 var confirmDeliveryItem = async (req, res) => {
 	const { id: deliveryId, itemId } = req.params;
 	const { notes, is_paid, payment_amount, payment_method, payment_reference, payment_id } = req.body ?? {};
@@ -4254,6 +4491,17 @@ var confirmDeliveryItem = async (req, res) => {
 		const remainingCents = Math.max(0, amountDueCents - collectedCents);
 		const overpaidCents = Math.max(0, collectedCents - amountDueCents);
 		const isFullyPaid = remainingCents === 0;
+		if (collectedCents > 0) {
+			const ruleError = paymentRuleViolation({
+				method: payment_method,
+				reference: payment_reference,
+				amountDueCents,
+				priorCollectedCents: 0,
+				paymentCents: collectedCents,
+				estimatedPallets: await estimateInvoicePallets(item.invoice_id)
+			});
+			if (ruleError) return res.status(400).json({ error: ruleError });
+		}
 		const delivery = await db.query.deliveries.findFirst({
 			where: eq(deliveries.id, deliveryId),
 			with: { truck: { columns: { driver_id: true } } }
@@ -4278,8 +4526,7 @@ var confirmDeliveryItem = async (req, res) => {
 		});
 		if (pallets.length === 0 || pallets.some((pallet) => pallet.status !== "shipped")) return res.status(409).json({ error: "All pallets for this order must be shipped before delivery confirmation" });
 		const now = /* @__PURE__ */ new Date();
-		const receiptNumber = `OR-${now.toISOString().slice(0, 10).replace(/-/g, "")}-${randomUUID().slice(0, 4).toUpperCase()}`;
-		const receiptId = randomUUID();
+		const receiptNumber = collectedCents > 0 ? newReceiptNumber() : null;
 		let newReceipt;
 		try {
 			newReceipt = await db.transaction(async (tx) => {
@@ -4296,28 +4543,30 @@ var confirmDeliveryItem = async (req, res) => {
 					paid_at: isFullyPaid ? now : null,
 					updated_at: now
 				}).where(eq(delivery_items.id, itemId));
-				const [createdReceipt] = await tx.insert(receipts).values({
-					id: receiptId,
-					receipt_number: receiptNumber,
-					delivery_item_id: itemId,
-					customer_id: item.destination_customer_id,
-					truck_id: delivery.truck_id,
-					invoice_id: item.invoice_id,
-					confirmed_by: req.user?.userId ?? null,
-					notes: notes ?? null,
-					payment_reference: collectedCents > 0 ? payment_reference ?? null : null,
-					cash_collected_amount: (collectedCents / 100).toFixed(2),
-					confirmed_at: now
-				}).returning();
-				if (collectedCents > 0) await tx.insert(receipt_payment_entries).values({
-					id: randomUUID(),
-					receipt_id: createdReceipt.id,
-					idempotency_key: payment_id,
-					amount: (collectedCents / 100).toFixed(2),
-					payment_method,
-					payment_reference: payment_reference ?? null,
-					recorded_by: req.user?.userId ?? null
-				});
+				let createdReceipt = null;
+				if (receiptNumber) {
+					createdReceipt = await issueReceipt(tx, {
+						receiptNumber,
+						itemId,
+						customerId: item.destination_customer_id,
+						truckId: delivery.truck_id,
+						invoiceId: item.invoice_id,
+						confirmedBy: req.user?.userId ?? null,
+						confirmedAt: now,
+						cashCollectedAmount: (collectedCents / 100).toFixed(2),
+						paymentReference: payment_reference ?? null,
+						notes: notes ?? null
+					});
+					await tx.insert(receipt_payment_entries).values({
+						id: randomUUID(),
+						receipt_id: createdReceipt.id,
+						idempotency_key: payment_id,
+						amount: (collectedCents / 100).toFixed(2),
+						payment_method,
+						payment_reference: payment_reference ?? null,
+						recorded_by: req.user?.userId ?? null
+					});
+				}
 				if (remainingCents > 0) await tx.insert(accounts_receivable).values({
 					id: randomUUID(),
 					customer_id: item.destination_customer_id,
@@ -4361,7 +4610,11 @@ var confirmDeliveryItem = async (req, res) => {
 			payment_amount: (collectedCents / 100).toFixed(2),
 			payment_method: collectedCents > 0 ? payment_method : null
 		});
-		res.status(201).json(newReceipt);
+		res.status(201).json(newReceipt ?? {
+			delivery_item_id: itemId,
+			invoice_id: item.invoice_id,
+			receipt_number: null
+		});
 	} catch (error) {
 		console.error("Error confirming delivery item:", error);
 		res.status(500).json({ error: "Internal server error" });
@@ -4396,15 +4649,22 @@ var recordDeliveryItemPayment = async (req, res) => {
 			});
 			if (!profile || (delivery.driver_id ?? delivery.truck?.driver_id) !== profile.id) return res.status(403).json({ error: "Only the assigned driver can record payment for this delivery" });
 		} else if (req.user?.role !== "admin") return res.status(403).json({ error: "Not authorized to record payment for this delivery" });
+		const [invoiceTotals] = await db.select({
+			total_amount: invoices.total_amount,
+			gross_amount: invoices.gross_amount,
+			credit_applied_amount: invoices.credit_applied_amount
+		}).from(invoices).where(eq(invoices.id, item.invoice_id));
+		const amountDueCents = Math.max(0, Math.round(Number(invoiceTotals.total_amount ?? invoiceTotals.gross_amount ?? 0) * 100) - Math.round(Number(invoiceTotals.credit_applied_amount ?? 0) * 100));
+		const estimatedPallets = await estimateInvoicePallets(item.invoice_id);
 		let result;
 		try {
 			result = await db.transaction(async (tx) => {
 				const [lockedItem] = await tx.select({ is_paid: delivery_items.is_paid }).from(delivery_items).where(eq(delivery_items.id, itemId)).for("update");
+				if (!lockedItem) throw new PaymentConflict(404, "Delivery item not found");
 				const [existingReceipt] = await tx.select().from(receipts).where(eq(receipts.delivery_item_id, itemId)).limit(1).for("update");
-				if (!lockedItem || !existingReceipt) throw new PaymentConflict(409, "Receipt not found for this delivery item");
 				const [priorPayment] = await tx.select().from(receipt_payment_entries).where(eq(receipt_payment_entries.idempotency_key, payment_id)).limit(1);
 				if (priorPayment) {
-					if (priorPayment.receipt_id !== existingReceipt.id) throw new PaymentConflict(409, "Payment ID has already been used");
+					if (!existingReceipt || priorPayment.receipt_id !== existingReceipt.id) throw new PaymentConflict(409, "Payment ID has already been used");
 					return {
 						paymentCents: 0,
 						remainingCents: 0,
@@ -4419,12 +4679,34 @@ var recordDeliveryItemPayment = async (req, res) => {
 				const paymentCents = Math.round(Number(payment_amount) * 100);
 				const outstandingCents = Math.round(Number(outstanding.amount_due) * 100);
 				if (paymentCents <= 0) throw new PaymentConflict(400, "Payment amount must be greater than zero");
+				const ruleError = paymentRuleViolation({
+					method: payment_method,
+					reference: payment_reference,
+					amountDueCents,
+					priorCollectedCents: Math.round(Number(existingReceipt?.cash_collected_amount ?? 0) * 100),
+					paymentCents,
+					estimatedPallets
+				});
+				if (ruleError) throw new PaymentConflict(400, ruleError);
 				const remainingCents = Math.max(0, outstandingCents - paymentCents);
 				const overpaidCents = Math.max(0, paymentCents - outstandingCents);
 				const isFullyPaid = remainingCents === 0;
 				const now = /* @__PURE__ */ new Date();
-				const totalCollectedCents = Math.round(Number(existingReceipt.cash_collected_amount) * 100) + paymentCents;
+				const receipt = existingReceipt ?? await issueReceipt(tx, {
+					receiptNumber: newReceiptNumber(),
+					itemId,
+					customerId: item.destination_customer_id,
+					truckId: delivery.truck_id,
+					invoiceId: item.invoice_id,
+					confirmedBy: req.user?.userId ?? null,
+					confirmedAt: now,
+					cashCollectedAmount: "0.00",
+					paymentReference: null,
+					notes: null
+				});
+				const totalCollectedCents = Math.round(Number(receipt.cash_collected_amount) * 100) + paymentCents;
 				await tx.update(delivery_items).set({
+					receipt_number: receipt.receipt_number,
 					is_paid: isFullyPaid,
 					payment_method,
 					payment_reference: payment_reference ?? null,
@@ -4434,10 +4716,10 @@ var recordDeliveryItemPayment = async (req, res) => {
 				await tx.update(receipts).set({
 					payment_reference: payment_reference ?? null,
 					cash_collected_amount: (totalCollectedCents / 100).toFixed(2)
-				}).where(eq(receipts.delivery_item_id, itemId));
+				}).where(eq(receipts.id, receipt.id));
 				await tx.insert(receipt_payment_entries).values({
 					id: randomUUID(),
-					receipt_id: existingReceipt.id,
+					receipt_id: receipt.id,
 					idempotency_key: payment_id,
 					amount: (paymentCents / 100).toFixed(2),
 					payment_method,
@@ -4458,7 +4740,7 @@ var recordDeliveryItemPayment = async (req, res) => {
 					amount_due: (-overpaidCents / 100).toFixed(2),
 					credit_type: "overpayment",
 					status: "outstanding",
-					notes: `Delivery overpayment on ${existingReceipt.receipt_number}; available for a future order.`
+					notes: `Delivery overpayment on ${receipt.receipt_number}; available for a future order.`
 				});
 				await tx.update(invoices).set({
 					...isFullyPaid ? {
@@ -4667,13 +4949,22 @@ var listAgentReturns = async (req, res) => {
 	}
 };
 var ReturnQuantityError = class extends Error {};
+var RETURN_WINDOW_MS = 4320 * 60 * 1e3;
 var createAgentReturn = async (req, res) => {
-	const { invoice_id, customer_id, items, return_type, reason } = req.body;
+	const { invoice_id, customer_id, items, return_type, reason, override_late_return, override_reason } = req.body;
+	const wantsOverride = override_late_return === true;
 	if (typeof invoice_id !== "string" || typeof customer_id !== "string" || !Array.isArray(items) || items.length === 0 || !["good", "damaged"].includes(return_type)) return res.status(400).json({ error: "invoice_id, customer_id, items, and a valid return_type are required" });
 	if (items.some((item) => typeof item?.product_id !== "string" || !Number.isInteger(item.qty_returned) || item.qty_returned < 1) || new Set(items.map((item) => item.product_id)).size !== items.length) return res.status(400).json({ error: "Each return item must have a unique product and a positive whole-number quantity" });
+	if (override_late_return !== void 0 && typeof override_late_return !== "boolean") return res.status(400).json({ error: "override_late_return must be true or false" });
+	if (wantsOverride) {
+		if (req.user?.role !== "admin") return res.status(403).json({ error: "Only an admin can override the return window" });
+		if (typeof override_reason !== "string" || override_reason.trim() === "") return res.status(400).json({ error: "override_reason is required when overriding the return window" });
+	}
 	try {
+		const scope = await agentInvoiceFilter(req, invoices.id);
+		if (scope.none) return res.status(404).json({ error: "Invoice not found" });
 		const invoice = await db.query.invoices.findFirst({
-			where: eq(invoices.id, invoice_id),
+			where: and(eq(invoices.id, invoice_id), scope.where),
 			with: {
 				booking: true,
 				invoice_items: true
@@ -4683,6 +4974,21 @@ var createAgentReturn = async (req, res) => {
 		if (invoice.booking?.customer_id !== customer_id) return res.status(400).json({ error: "Invoice does not belong to the selected customer" });
 		const invoiceLines = new Map(invoice.invoice_items.map((line) => [line.product_id, line]));
 		if (items.some((item) => !invoiceLines.has(item.product_id))) return res.status(400).json({ error: "Every returned product must belong to the selected invoice" });
+		const deliveredAt = (await db.select({ completed_at: delivery_items.completed_at }).from(delivery_items).where(and(eq(delivery_items.invoice_id, invoice_id), eq(delivery_items.status, "completed"), isNotNull(delivery_items.completed_at))).orderBy(desc(delivery_items.completed_at)).limit(1))[0]?.completed_at ?? null;
+		if (!deliveredAt) return res.status(409).json({
+			error: "This invoice has no completed delivery, so it cannot be returned yet",
+			code: "NO_COMPLETED_DELIVERY"
+		});
+		const isLate = Date.now() - deliveredAt.getTime() > RETURN_WINDOW_MS;
+		if (isLate && !wantsOverride) return res.status(409).json({
+			error: "The 72-hour return window for this delivery has passed",
+			code: "RETURN_WINDOW_EXPIRED"
+		});
+		const lateOverride = isLate ? { late_return_override: {
+			reason: override_reason.trim(),
+			delivered_at: deliveredAt.toISOString(),
+			overridden_by: req.user.userId
+		} } : null;
 		const created = await db.transaction(async (tx) => {
 			await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.id, invoice_id)).for("update");
 			const earlier = await tx.select({
@@ -4713,7 +5019,10 @@ var createAgentReturn = async (req, res) => {
 			});
 			return tx.insert(agent_returns).values(values).returning();
 		});
-		if (req.user) await Promise.all(created.map((item) => logAction(req.user.userId, "create", "agent_return", item.id)));
+		if (req.user) await Promise.all(created.map((item) => logAction(req.user.userId, "create", "agent_return", item.id, void 0, lateOverride ? {
+			...item,
+			...lateOverride
+		} : void 0)));
 		res.status(201).json(created);
 	} catch (err) {
 		if (err instanceof ReturnQuantityError) return res.status(409).json({ error: err.message });
@@ -4859,7 +5168,7 @@ var listInventoryBatches = async (req, res) => {
 				with: { items: { orderBy: (table) => [desc(table.created_at)] } }
 			} }
 		});
-		const availableBySource = await getAvailableUnitsBySource(db, dbBatches.flatMap((batch) => batch.pallets.flatMap((pallet) => pallet.items)), orderId);
+		const { availableBySource, heldBySource } = await getSourceAvailability(db, dbBatches.flatMap((batch) => batch.pallets.flatMap((pallet) => pallet.items)), orderId);
 		const result = dbBatches.map((batch) => ({
 			id: batch.id,
 			name: batch.batch_name,
@@ -4872,6 +5181,7 @@ var listInventoryBatches = async (req, res) => {
 				product_id: item.product_id,
 				qty_units: item.qty_units,
 				available_units: availableBySource.get(item.id) ?? 0,
+				held_units: heldBySource.get(item.id) ?? 0,
 				unit_cost: "0.00",
 				created_at: item.created_at.toISOString(),
 				updated_at: item.updated_at.toISOString()
@@ -6085,7 +6395,11 @@ var getCustomerReport = async (req, res) => {
 };
 //#endregion
 //#region server/middleware/auth.ts
-var DRIVER_ALLOWED_PATHS = new Set(["/api/driver-schedule", "/api/auth/refresh"]);
+var DRIVER_ALLOWED_PATHS = new Set([
+	"/api/driver-schedule",
+	"/api/expenses",
+	"/api/auth/refresh"
+]);
 var DRIVER_STOP_ACTION = /^\/api\/deliveries\/[^/]+\/items\/[^/]+\/(confirm|payment)$/;
 function driverMayReach(req) {
 	const path = `${req.baseUrl}${req.path}`;
@@ -6150,6 +6464,12 @@ var ACTION_RULES = {
 		"agent",
 		"driver"
 	] },
+	"maintenance:request": { roles: [
+		"admin",
+		"agent",
+		"driver"
+	] },
+	"maintenance:decide": { roles: ["admin"] },
 	"pallet:create": {
 		roles: [
 			"admin",
@@ -6191,6 +6511,7 @@ var STAFF_API_MODULES = {
 	"/inventory-batches": ["order-fulfillment"],
 	"/drivers": ["manage-accounts", "delivery-operations"],
 	"/trucks": ["delivery-operations"],
+	"/fleet-settings": ["delivery-operations"],
 	"/deliveries": ["delivery-operations"],
 	"/receipts": ["delivery-operations", "accounting"],
 	"/payments": ["accounting"],
@@ -6215,6 +6536,7 @@ var STAFF_READ_API_MODULES = {
 	"/customers": ["order-fulfillment"],
 	"/products": ["order-fulfillment"],
 	"/trucks": ["order-fulfillment"],
+	"/fleet-settings": ["order-fulfillment"],
 	"/deliveries": ["order-fulfillment"]
 };
 //#endregion
@@ -6256,15 +6578,26 @@ var staffModuleGuard = (req, res, next) => {
 //#endregion
 //#region server/routes/payment-verification.ts
 var MAX_REMARKS_LENGTH = 500;
-var listUnverifiedPayments = async (_req, res) => {
+var PAYMENT_STATUSES = [
+	"ongoing",
+	"accomplished",
+	"all"
+];
+var listUnverifiedPayments = async (req, res) => {
+	const requested = typeof req.query.status === "string" ? req.query.status : "ongoing";
+	if (!PAYMENT_STATUSES.includes(requested)) return res.status(400).json({ error: "status must be ongoing, accomplished or all" });
+	const status = requested;
+	const statusFilter = status === "ongoing" ? isNull(receipt_payment_entries.verified_at) : status === "accomplished" ? isNotNull(receipt_payment_entries.verified_at) : void 0;
 	try {
 		if (!process.env.DATABASE_URL) return res.json([]);
 		const rows = await db.select({
 			payment: receipt_payment_entries,
 			receipt: receipts,
 			customer_name: customers.store_name,
-			invoice_receipt_number: invoices.receipt_number
-		}).from(receipt_payment_entries).innerJoin(receipts, eq(receipts.id, receipt_payment_entries.receipt_id)).innerJoin(customers, eq(customers.id, receipts.customer_id)).innerJoin(invoices, eq(invoices.id, receipts.invoice_id)).where(isNull(receipt_payment_entries.verified_at)).orderBy(asc(receipt_payment_entries.created_at));
+			invoice_receipt_number: invoices.receipt_number,
+			agent_user_id: agents.user_id,
+			agent_name: agents.full_name
+		}).from(receipt_payment_entries).innerJoin(receipts, eq(receipts.id, receipt_payment_entries.receipt_id)).innerJoin(customers, eq(customers.id, receipts.customer_id)).innerJoin(invoices, eq(invoices.id, receipts.invoice_id)).leftJoin(delivery_items, eq(delivery_items.id, receipts.delivery_item_id)).leftJoin(deliveries, eq(deliveries.id, delivery_items.delivery_id)).leftJoin(agents, eq(agents.id, deliveries.agent_id)).where(statusFilter).orderBy(asc(receipt_payment_entries.created_at));
 		const recorderIds = rows.map((row) => row.payment.recorded_by).filter((userId) => Boolean(userId));
 		const recorderDetails = /* @__PURE__ */ new Map();
 		if (recorderIds.length > 0) {
@@ -6293,7 +6626,7 @@ var listUnverifiedPayments = async (_req, res) => {
 				});
 			}
 		}
-		res.json(rows.map(({ payment, receipt, customer_name, invoice_receipt_number }) => {
+		res.json(rows.map(({ payment, receipt, customer_name, invoice_receipt_number, agent_user_id, agent_name }) => {
 			const recorder = payment.recorded_by ? recorderDetails.get(payment.recorded_by) : void 0;
 			return {
 				id: payment.id,
@@ -6303,15 +6636,19 @@ var listUnverifiedPayments = async (_req, res) => {
 				customer_id: receipt.customer_id,
 				invoice_id: receipt.invoice_id,
 				confirmed_at: payment.created_at,
+				verified_at: payment.verified_at?.toISOString() ?? null,
 				customer_name,
 				invoice_receipt_number,
 				payment_method: payment.payment_method,
 				payment_reference: payment.payment_reference,
+				official_receipt_number: payment.official_receipt_number,
 				amount: payment.amount,
 				recorded_by: payment.recorded_by,
 				recorded_by_username: recorder?.username ?? null,
 				recorded_by_name: recorder?.name ?? null,
-				recorded_by_role: recorder?.role ?? null
+				recorded_by_role: recorder?.role ?? null,
+				agent_user_id: agent_user_id ?? null,
+				agent_name: agent_name?.trim() || null
 			};
 		}));
 	} catch (error) {
@@ -6340,6 +6677,7 @@ var getPaymentReceipt = async (req, res) => {
 	try {
 		if (!process.env.DATABASE_URL) return res.status(503).json({ error: "Database not configured" });
 		const [row] = await db.select({
+			payment: receipt_payment_entries,
 			receipt: receipts,
 			customer: {
 				store_name: customers.store_name,
@@ -6347,14 +6685,38 @@ var getPaymentReceipt = async (req, res) => {
 				contact_info: customers.contact_info
 			},
 			truck: { license_plate: trucks.license_plate },
-			invoice: { payment_status: invoices.payment_status }
+			invoice: {
+				payment_status: invoices.payment_status,
+				total_amount: invoices.total_amount,
+				gross_amount: invoices.gross_amount,
+				credit_applied_amount: invoices.credit_applied_amount
+			}
 		}).from(receipt_payment_entries).innerJoin(receipts, eq(receipts.id, receipt_payment_entries.receipt_id)).innerJoin(customers, eq(customers.id, receipts.customer_id)).innerJoin(trucks, eq(trucks.id, receipts.truck_id)).innerJoin(invoices, eq(invoices.id, receipts.invoice_id)).where(eq(receipt_payment_entries.id, req.params.id));
 		if (!row) return res.status(404).json({ error: "Receipt not found" });
+		const [items, payments] = await Promise.all([db.select().from(invoice_items).where(eq(invoice_items.invoice_id, row.receipt.invoice_id)), db.select({
+			id: receipt_payment_entries.id,
+			amount: receipt_payment_entries.amount,
+			created_at: receipt_payment_entries.created_at
+		}).from(receipt_payment_entries).where(eq(receipt_payment_entries.receipt_id, row.receipt.id))]);
+		const amountDueCents = Math.max(0, Math.round(Number(row.invoice.total_amount ?? row.invoice.gross_amount ?? 0) * 100) - Math.round(Number(row.invoice.credit_applied_amount ?? 0) * 100));
+		const paidCents = payments.filter((entry) => entry.created_at <= row.payment.created_at).reduce((sum, entry) => sum + Math.round(Number(entry.amount) * 100), 0);
 		res.json({
 			...row.receipt,
 			customer: row.customer,
 			truck: row.truck,
-			invoice: row.invoice
+			invoice: {
+				...row.invoice,
+				invoice_items: items
+			},
+			payment: {
+				id: row.payment.id,
+				official_receipt_number: row.payment.official_receipt_number,
+				amount: row.payment.amount,
+				payment_method: row.payment.payment_method,
+				payment_reference: row.payment.payment_reference,
+				verified_at: row.payment.verified_at
+			},
+			balance_after_payment: (Math.max(0, amountDueCents - paidCents) / 100).toFixed(2)
 		});
 	} catch (error) {
 		console.error("Error fetching payment receipt:", error);
@@ -6378,7 +6740,8 @@ var verifyReceiptPayment = async (req, res) => {
 		const [verified] = await db.update(receipt_payment_entries).set({
 			verified_by: req.user.userId,
 			verified_at: /* @__PURE__ */ new Date(),
-			verification_remarks: remarks || null
+			verification_remarks: remarks || null,
+			official_receipt_number: newReceiptNumber("OFR")
 		}).where(and(eq(receipt_payment_entries.id, id), isNull(receipt_payment_entries.verified_at))).returning();
 		if (!verified) return res.status(409).json({ error: "This payment is already verified" });
 		await logAction(req.user.userId, "verify_payment", "receipt_payment", id, {
@@ -6414,20 +6777,25 @@ function businessDayBounds(date) {
 		end: new Date(start.getTime() + DAY_MS)
 	};
 }
+/** The cash amount in centavos recorded by one audit entry, or null when it is not a cash payment. */
+function cashPaymentCents(afterState) {
+	if (!afterState) return null;
+	let state;
+	try {
+		state = JSON.parse(afterState);
+	} catch {
+		return null;
+	}
+	if (state.payment_method !== "cash") return null;
+	const cents = Math.round(Number(state.payment_amount) * 100);
+	return Number.isFinite(cents) && cents > 0 ? cents : null;
+}
 /** Pure: sums the cash payments in audit entries per user, in centavos. */
 function sumCashByUser(entries) {
 	const totals = /* @__PURE__ */ new Map();
 	for (const entry of entries) {
-		if (!entry.after_state) continue;
-		let state;
-		try {
-			state = JSON.parse(entry.after_state);
-		} catch {
-			continue;
-		}
-		if (state.payment_method !== "cash") continue;
-		const cents = Math.round(Number(state.payment_amount) * 100);
-		if (!Number.isFinite(cents) || cents <= 0) continue;
+		const cents = cashPaymentCents(entry.after_state);
+		if (cents === null) continue;
 		const current = totals.get(entry.user_id) ?? {
 			cents: 0,
 			count: 0
@@ -6502,6 +6870,28 @@ var listCashCollections = async (req, res) => {
 		res.status(500).json({ error: "Internal server error" });
 	}
 };
+var listMyUnconfirmedPayments = async (req, res) => {
+	if (!req.user) return res.status(401).json({ error: "Authentication required" });
+	if (!process.env.DATABASE_URL) return res.json([]);
+	try {
+		const payments = (await db.select({
+			payment: receipt_payment_entries,
+			booking_id: invoices.booking_id,
+			customer_name: invoices.customer_name
+		}).from(receipt_payment_entries).innerJoin(receipts, eq(receipts.id, receipt_payment_entries.receipt_id)).innerJoin(invoices, eq(invoices.id, receipts.invoice_id)).where(and(eq(receipt_payment_entries.recorded_by, req.user.userId), eq(receipt_payment_entries.payment_method, "cash"), isNull(receipt_payment_entries.verified_at)))).map(({ payment, booking_id, customer_name }) => ({
+			id: payment.id,
+			business_date: todayInManila(payment.created_at),
+			order_number: booking_id.slice(0, 8).toUpperCase(),
+			customer_name,
+			amount: payment.amount,
+			created_at: payment.created_at.toISOString()
+		})).sort((a, b) => b.created_at.localeCompare(a.created_at));
+		res.json(payments);
+	} catch (error) {
+		console.error("Error listing own unconfirmed payments:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
 var createCashRemittance = async (req, res) => {
 	if (!req.user) return res.status(401).json({ error: "Authentication required" });
 	if (!process.env.DATABASE_URL) return res.status(503).json({ error: "Database not configured" });
@@ -6565,18 +6955,22 @@ function expenseSummary(row) {
 		reject_reason: row.reject_reason
 	};
 }
+function isMaintenanceOnlyRole(role) {
+	return role === "agent" || role === "driver";
+}
 function nonEmpty(value) {
 	return typeof value === "string" && value.trim() ? value.trim() : null;
 }
-var listExpenses = async (_req, res) => {
+var listExpenses = async (req, res) => {
 	try {
 		if (!process.env.DATABASE_URL) return res.json({ expenses: [] });
+		const maintenanceOnly = isMaintenanceOnlyRole(req.user?.role);
 		const rows = await db.select({
 			expense: expenses,
 			submitted_by_name: submitter.username,
 			approved_by_name: approver.username,
 			paid_by_name: payer.username
-		}).from(expenses).leftJoin(submitter, eq(submitter.id, expenses.submitted_by)).leftJoin(approver, eq(approver.id, expenses.approved_by)).leftJoin(payer, eq(payer.id, expenses.paid_by)).orderBy(desc(expenses.created_at), desc(expenses.id));
+		}).from(expenses).leftJoin(submitter, eq(submitter.id, expenses.submitted_by)).leftJoin(approver, eq(approver.id, expenses.approved_by)).leftJoin(payer, eq(payer.id, expenses.paid_by)).where(maintenanceOnly ? and(eq(expenses.submitted_by, req.user.userId), eq(expenses.category, MAINTENANCE_EXPENSE_CATEGORY)) : void 0).orderBy(desc(expenses.created_at), desc(expenses.id));
 		res.json({ expenses: rows.map((row) => ({
 			...row.expense,
 			submitted_by_name: row.submitted_by_name,
@@ -6596,6 +6990,7 @@ var createExpense = async (req, res) => {
 	const description = nonEmpty(body.description);
 	if (!category) return res.status(400).json({ error: "Category is required" });
 	if (!description) return res.status(400).json({ error: "Description is required" });
+	if (isMaintenanceOnlyRole(req.user.role) && category !== "Maintenance") return res.status(403).json({ error: "You can only submit maintenance expenses" });
 	const rawAmount = typeof body.amount === "number" && Number.isFinite(body.amount) ? String(body.amount) : body.amount;
 	const parsed = CreateExpenseSchema.shape.amount.safeParse(rawAmount);
 	if (!parsed.success) return res.status(400).json({ error: "Amount must be a number greater than zero with at most 2 decimal places" });
@@ -6633,7 +7028,8 @@ function reviewExpense(decision) {
 			const [existing] = await db.select().from(expenses).where(eq(expenses.id, id));
 			if (!existing) return res.status(404).json({ error: "Expense not found" });
 			if (existing.status !== "submitted") return res.status(409).json({ error: `Only a submitted expense can be ${verb}` });
-			if (existing.submitted_by === userId) return res.status(409).json({ error: `You cannot ${decision} an expense you submitted` });
+			const selfReviewAllowed = existing.category === MAINTENANCE_EXPENSE_CATEGORY;
+			if (existing.submitted_by === userId && !selfReviewAllowed) return res.status(409).json({ error: `You cannot ${decision} an expense you submitted` });
 			const now = /* @__PURE__ */ new Date();
 			const updated = await db.update(expenses).set(decision === "approve" ? {
 				status: "approved",
@@ -6646,7 +7042,7 @@ function reviewExpense(decision) {
 				approved_at: now,
 				reject_reason: reason,
 				updated_at: now
-			}).where(and(eq(expenses.id, id), eq(expenses.status, "submitted"), ne(expenses.submitted_by, userId))).returning();
+			}).where(and(eq(expenses.id, id), eq(expenses.status, "submitted"), selfReviewAllowed ? void 0 : ne(expenses.submitted_by, userId))).returning();
 			if (updated.length === 0) return res.status(409).json({ error: `This expense can no longer be ${verb}` });
 			const [expense] = updated;
 			await logAction(userId, decision, "expense", id, expenseSummary(existing), expenseSummary(expense));
@@ -6756,6 +7152,8 @@ function createServer() {
 	app.post("/api/trucks", authMiddleware, requireRole("admin"), createTruck);
 	app.patch("/api/trucks/:id", authMiddleware, requireRole("admin"), updateTruck);
 	app.delete("/api/trucks/:id", authMiddleware, requireRole("admin"), deleteTruck);
+	app.get("/api/fleet-settings", authMiddleware, getFleetSettings);
+	app.patch("/api/fleet-settings", authMiddleware, requireRole("admin"), updateFleetSettings);
 	app.get("/api/bookings", authMiddleware, listBookings);
 	app.get("/api/agent-districts", authMiddleware, requireRole("agent"), listAgentDistricts);
 	app.post("/api/bookings", authMiddleware, createBooking);
@@ -6790,8 +7188,9 @@ function createServer() {
 	app.post("/api/payments/:id/verify", authMiddleware, requirePermission("payment:verify"), verifyReceiptPayment);
 	app.get("/api/cash-remittances/collections", authMiddleware, requirePermission("cash:reconcile"), listCashCollections);
 	app.post("/api/cash-remittances", authMiddleware, requirePermission("cash:reconcile"), createCashRemittance);
-	app.get("/api/expenses", authMiddleware, requireAnyPermission("expense:submit", "expense:approve", "expense:pay"), listExpenses);
-	app.post("/api/expenses", authMiddleware, requirePermission("expense:submit"), createExpense);
+	app.get("/api/cash-remittances/mine", authMiddleware, requireRole("agent"), listMyUnconfirmedPayments);
+	app.get("/api/expenses", authMiddleware, requireAnyPermission("expense:submit", "expense:approve", "expense:pay", "maintenance:request"), listExpenses);
+	app.post("/api/expenses", authMiddleware, requireAnyPermission("expense:submit", "maintenance:request"), createExpense);
 	app.post("/api/expenses/:id/approve", authMiddleware, requirePermission("expense:approve"), approveExpense);
 	app.post("/api/expenses/:id/reject", authMiddleware, requirePermission("expense:approve"), rejectExpense);
 	app.post("/api/expenses/:id/pay", authMiddleware, requirePermission("expense:pay"), payExpense);

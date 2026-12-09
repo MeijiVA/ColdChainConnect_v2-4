@@ -1,6 +1,19 @@
 import type { ReceiptExt } from "@/pages/modules/DeliveryHistory";
 
+const peso = (value: string | number) => `₱${Number(value).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+  return (
+    <div className="flex justify-between gap-4">
+      <span className="text-muted-foreground">{label}:</span>
+      <span className={bold ? "font-bold text-right" : "text-right"}>{value}</span>
+    </div>
+  );
+}
+
 export function ReceiptSheet({ receipt, id }: { receipt: ReceiptExt; id?: string }) {
+  const { payment } = receipt;
+  const items = receipt.invoice?.invoice_items ?? [];
   return (
     <div className="p-6 sm:p-8 space-y-6 font-mono text-sm" id={id}>
       <div className="text-center border-b-2 border-dashed border-border pb-4">
@@ -40,6 +53,37 @@ export function ReceiptSheet({ receipt, id }: { receipt: ReceiptExt; id?: string
         {receipt.customer?.location && <p className="text-muted-foreground">{receipt.customer.location}</p>}
         {receipt.customer?.contact_info && <p className="text-muted-foreground">{receipt.customer.contact_info}</p>}
       </div>
+
+      {payment && (
+        <div className="border-t border-dashed border-border pt-4 space-y-2 text-xs">
+          <div className="flex justify-between gap-4">
+            <span className="text-muted-foreground">Official Receipt No.:</span>
+            <span className="font-bold">{payment.official_receipt_number ?? (payment.verified_at ? "—" : "Issued on verification")}</span>
+          </div>
+          {payment.verified_at && (
+            <div className="flex justify-between gap-4">
+              <span className="text-muted-foreground">Verified:</span>
+              <span className="text-right">{new Date(payment.verified_at).toLocaleString("en-PH")}</span>
+            </div>
+          )}
+          {items.length > 0 && (
+            <table className="w-full">
+              <thead><tr className="text-muted-foreground"><th className="text-left font-normal">Item</th><th className="text-right font-normal">Qty</th><th className="text-right font-normal">Amount</th></tr></thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}><td>{item.product_name} @ {peso(item.unit_price)}</td><td className="text-right">{item.qty_ordered}</td><td className="text-right">{peso(item.amount)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {receipt.invoice?.total_amount && <Row label="Order total" value={peso(receipt.invoice.total_amount)} />}
+          {Number(receipt.invoice?.credit_applied_amount ?? 0) > 0 && <Row label="Credit applied" value={peso(receipt.invoice!.credit_applied_amount!)} />}
+          <Row label="Amount paid" value={peso(payment.amount)} bold />
+          <Row label="Payment method" value={payment.payment_method.replace(/_/g, " ")} />
+          {payment.payment_reference && <Row label="Payment reference" value={payment.payment_reference} />}
+          {Number(receipt.balance_after_payment ?? 0) > 0 && <Row label="Remaining balance" value={peso(receipt.balance_after_payment!)} bold />}
+        </div>
+      )}
 
       <div className="border-t border-dashed border-border pt-4 space-y-1 text-xs">
         {receipt.invoice?.payment_status && (

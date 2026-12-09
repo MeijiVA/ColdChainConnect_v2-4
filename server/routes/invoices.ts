@@ -6,6 +6,8 @@ import type { AuthRequest } from "../middleware/auth";
 import { agentInvoiceFilter, agentInvoiceScope } from "../services/agent-bookings";
 import { logAction } from "../middleware/audit-logger";
 import { createInvoiceAfterPicking } from "../services/booking-invoices";
+import { readFleetSettings } from "./trucks";
+import { estimatePallets } from "../../shared/api";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -56,10 +58,11 @@ export const listInvoices: RequestHandler = async (req: AuthRequest, res) => {
       },
     });
 
+    const { avg_pallet_weight_kg } = await readFleetSettings();
     let result = allInvoices.map((invoice) => {
       const fullName = invoice.agent?.agents.find((profile) => profile.full_name?.trim())?.full_name?.trim();
       const { agent, ...invoiceData } = invoice;
-      return { ...invoiceData, prepared_by: fullName || invoice.prepared_by };
+      return { ...invoiceData, prepared_by: fullName || invoice.prepared_by, estimated_pallets: estimatePallets(invoice.invoice_items, avg_pallet_weight_kg) };
     });
     if (status) result = result.filter((i) => i.status === status);
     if (unpaid === "true") result = result.filter((i) => i.payment_status === "unpaid");

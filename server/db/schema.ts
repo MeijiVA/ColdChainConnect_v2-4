@@ -494,6 +494,8 @@ export const receipt_payment_entries = pgTable("receipt_payment_entries", {
   verified_by: text("verified_by").references(() => users.id),
   verified_at: timestamp("verified_at"),
   verification_remarks: text("verification_remarks"),
+  // Issued automatically when Accounting verifies the payment.
+  official_receipt_number: text("official_receipt_number").unique(),
   created_at: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("receipt_payment_entries_receipt_id_idx").on(table.receipt_id),

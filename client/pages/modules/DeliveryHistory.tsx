@@ -30,7 +30,16 @@ interface Receipt {
 export interface ReceiptExt extends Receipt {
   customer?: Pick<Customer, "store_name" | "location" | "contact_info">;
   truck?: Pick<Truck, "license_plate">;
-  invoice?: Pick<Invoice, "payment_status">;
+  invoice?: Pick<Invoice, "payment_status" | "total_amount" | "credit_applied_amount" | "invoice_items">;
+  /** Set when the receipt is opened for one verified payment (GET /api/payments/:id/receipt). */
+  payment?: {
+    official_receipt_number: string | null;
+    amount: string;
+    payment_method: string;
+    payment_reference: string | null;
+    verified_at: string | null;
+  };
+  balance_after_payment?: string;
 }
 
 function authHeaders(token: string) {
