@@ -1,11 +1,12 @@
 import type { RequestHandler } from "express";
 import { randomUUID } from "crypto";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "../db";
-import { deliveries, delivery_items, accounts_receivable, invoices, agents, customers, trucks } from "../db/schema";
+import { deliveries, delivery_items, accounts_receivable, invoices, agents, customers, trucks, order_pallets } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
 import { isIsoDate, todayIsoDate } from "../services/schedule-date";
 import { logAction } from "../middleware/audit-logger";
+import { readFleetSettings } from "./trucks";
 
 // ─── Safe query helper ────────────────────────────────────────────────────────
 // Tries to include driver/agent relations (requires migration 0008 to be run).
@@ -75,7 +76,7 @@ export const createDelivery: RequestHandler = async (
   req: AuthRequest,
   res
 ) => {
-  const { truck_id, destinations, driver_id, scheduled_date, scheduled_time } = req.body;
+  const { truck_id, destinations, driver_id, scheduled_date, scheduled_time, capacity_override } = req.body;
 
   if (!truck_id || !Array.isArray(destinations) || destinations.length === 0) {
     return res.status(400).json({
@@ -145,6 +146,40 @@ export const createDelivery: RequestHandler = async (
         resolvedAgentId ? eq(deliveries.agent_id, resolvedAgentId) : isNull(deliveries.agent_id),
       ),
     });
+
+    const existingRunInvoiceIds = openRun
+      ? (await db
+          .select({ invoice_id: delivery_items.invoice_id })
+          .from(delivery_items)
+          .where(eq(delivery_items.delivery_id, openRun.id))).map((item) => item.invoice_id)
+      : [];
+    const loadInvoiceIds = [...new Set([...existingRunInvoiceIds, ...invoiceIds])];
+    const loadInvoices = await db
+      .select({ booking_id: invoices.booking_id })
+      .from(invoices)
+      .where(inArray(invoices.id, loadInvoiceIds));
+    const bookingIds = [...new Set(loadInvoices.map((invoice) => invoice.booking_id))];
+    const palletRows = bookingIds.length
+      ? await db
+          .select({ order_id: order_pallets.order_id })
+          .from(order_pallets)
+          .where(and(inArray(order_pallets.order_id, bookingIds), ne(order_pallets.status, "shipped")))
+      : [];
+    const palletCount = palletRows.length;
+    const totalKg = palletCount * (await readFleetSettings()).avg_pallet_weight_kg;
+    const overPallets = truck.max_pallet_slots != null && palletCount > truck.max_pallet_slots;
+    const overWeight = truck.max_payload_kg != null && totalKg > truck.max_payload_kg;
+    const adminOverride = req.user?.role === "admin" && capacity_override === true;
+    if ((overPallets || overWeight) && !adminOverride) {
+      return res.status(409).json({
+        error: "This run is over the truck's capacity. An admin can override it.",
+        code: "TRUCK_OVER_CAPACITY",
+        pallets: palletCount,
+        max_pallet_slots: truck.max_pallet_slots,
+        total_kg: totalKg,
+        max_payload_kg: truck.max_payload_kg,
+      });
+    }
 
     const deliveryId = openRun?.id ?? randomUUID();
     if (openRun) {

@@ -459,8 +459,19 @@ export interface Truck {
   driver_id?: string;
   agent_id?: string | null;
   status: "available" | "in_transit" | "maintenance";
+  truck_type?: string | null;
+  wheels?: 4 | 6 | 10 | null;
+  max_payload_kg?: number | null;
+  max_pallet_slots?: number | null;
+  reefer_temp_range?: string | null;
+  estimated_trip_cost?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface FleetSettings {
+  avg_pallet_weight_kg: number;
+  min_truck_utilization_percent: number;
 }
 
 export const CreateTruckSchema = z.object({
@@ -471,7 +482,20 @@ export const CreateTruckSchema = z.object({
   driver_id: z.string().optional(),
   agent_id: z.string().nullable().optional(),
   status: z.enum(["available", "in_transit", "maintenance"]).default("available"),
+  truck_type: z.string().trim().max(60).nullable().optional(),
+  wheels: z.union([z.literal(4), z.literal(6), z.literal(10)]).nullable().optional(),
+  max_payload_kg: z.number().int().positive().nullable().optional(),
+  max_pallet_slots: z.number().int().positive().nullable().optional(),
+  reefer_temp_range: z.string().trim().max(60).nullable().optional(),
+  estimated_trip_cost: z.number().nonnegative().nullable().optional(),
 });
+
+export const UpdateFleetSettingsSchema = z
+  .object({
+    avg_pallet_weight_kg: z.number().int().positive().optional(),
+    min_truck_utilization_percent: z.number().int().min(1).max(100).optional(),
+  })
+  .refine((settings) => settings.avg_pallet_weight_kg !== undefined || settings.min_truck_utilization_percent !== undefined, "Nothing to update");
 
 export const UpdateTruckSchema = CreateTruckSchema.partial();
 
@@ -491,6 +515,7 @@ export interface Booking {
   customer?: Customer;
   creator?: User;
   booking_items?: BookingItem[];
+  order_pallets?: { id: string; status: string }[];
 }
 
 export interface BookingItem {

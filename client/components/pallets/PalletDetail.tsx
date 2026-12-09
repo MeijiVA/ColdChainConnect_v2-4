@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { confirmAction } from "@/lib/confirm";
 import { Fragment, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronRight, MoreVertical } from "lucide-react";
-import { Booking, Customer, Delivery, InventoryBatch, Pallet, Truck, formatCustomerAddress, totalDiscountRate } from "@shared/api";
+import { Booking, Customer, Delivery, InventoryBatch, Pallet, Truck, formatCustomerAddress } from "@shared/api";
 import { Card } from "@/components/ui/card";
 import { Table } from "@/components/ui/table";
 import { formatMoney, groupPalletItemsByProduct, palletTotal, palletStatusOptions } from "./palletUtils";
@@ -55,7 +55,6 @@ export function PalletDetail({
   const items = pallet.items ?? [];
   const productGroups = groupPalletItemsByProduct(items, batches);
   const units = items.reduce((sum, item) => sum + item.qty_units, 0);
-  const discountRate = totalDiscountRate(order?.customer?.discounts);
   const totalValue = palletTotal(pallet);
   const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(() => new Set());
 
@@ -236,18 +235,6 @@ export function PalletDetail({
             <p className="text-xs font-semibold text-muted-foreground">Total value</p>
             <p className="mt-1 text-3xl font-bold tabular-nums text-foreground">{formatMoney(totalValue)}</p>
           </div>
-          {discountRate > 0 && (
-            <div className="space-y-1 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Customer discount ({Number((discountRate * 100).toFixed(2))}%)</span>
-                <span className="tabular-nums text-red">-{formatMoney(totalValue * discountRate)}</span>
-              </div>
-              <div className="flex justify-between border-t border-border pt-1">
-                <span className="font-semibold text-foreground">Net after discount</span>
-                <span className="font-bold tabular-nums text-foreground">{formatMoney(totalValue * (1 - discountRate))}</span>
-              </div>
-            </div>
-          )}
           <div className="grid grid-cols-2 gap-4 border-t border-border pt-4">
             <div>
               <p className="text-xs font-semibold text-muted-foreground">Products</p>

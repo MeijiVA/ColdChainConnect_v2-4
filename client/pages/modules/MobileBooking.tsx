@@ -133,6 +133,13 @@ export function MobileBooking() {
           return;
         }
       }
+      if (response.status === 400) {
+        const body = (await response.json().catch(() => null)) as { code?: string; error?: string } | null;
+        if (body?.code === "ORDER_BELOW_MINIMUM" && body.error) {
+          setError(body.error);
+          return;
+        }
+      }
       if (!response.ok) throw new Error("Failed to create booking");
 
       setSuccess(true);

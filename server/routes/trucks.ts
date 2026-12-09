@@ -1,10 +1,10 @@
 import type { RequestHandler } from "express";
 import { randomUUID } from "crypto";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
-import { deliveries, trucks } from "../db/schema";
+import { app_settings, deliveries, trucks } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
-import { CreateTruckSchema, UpdateTruckSchema } from "../../shared/api";
+import { CreateTruckSchema, FleetSettings, UpdateFleetSettingsSchema, UpdateTruckSchema } from "../../shared/api";
 import { logAction } from "../middleware/audit-logger";
 import { demoTrucks } from "../demo-data";
 
@@ -41,7 +41,7 @@ export const createTruck: RequestHandler = async (req: AuthRequest, res) => {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
 
-  const { license_plate, district, driver_id, agent_id } = parsed.data;
+  const { license_plate, district, driver_id, agent_id, truck_type, wheels, max_payload_kg, max_pallet_slots, reefer_temp_range, estimated_trip_cost } = parsed.data;
 
   try {
     const id = randomUUID();
@@ -52,6 +52,12 @@ export const createTruck: RequestHandler = async (req: AuthRequest, res) => {
       driver_id,
       agent_id: agent_id ?? null,
       status: "available",
+      truck_type: truck_type ?? null,
+      wheels: wheels ?? null,
+      max_payload_kg: max_payload_kg ?? null,
+      max_pallet_slots: max_pallet_slots ?? null,
+      reefer_temp_range: reefer_temp_range ?? null,
+      estimated_trip_cost: estimated_trip_cost == null ? null : String(estimated_trip_cost),
     });
 
     const newTruck = await db.query.trucks.findFirst({
@@ -83,7 +89,7 @@ export const updateTruck: RequestHandler = async (req: AuthRequest, res) => {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
 
-  const { license_plate, district, driver_id, agent_id, status } = parsed.data;
+  const { license_plate, district, driver_id, agent_id, status, truck_type, wheels, max_payload_kg, max_pallet_slots, reefer_temp_range, estimated_trip_cost } = parsed.data;
 
   try {
     const existing = await db.query.trucks.findFirst({
@@ -102,6 +108,14 @@ export const updateTruck: RequestHandler = async (req: AuthRequest, res) => {
         driver_id: driver_id ?? existing.driver_id,
         agent_id: agent_id === undefined ? existing.agent_id : agent_id,
         status: status || existing.status,
+        truck_type: truck_type === undefined ? existing.truck_type : truck_type,
+        wheels: wheels === undefined ? existing.wheels : wheels,
+        max_payload_kg: max_payload_kg === undefined ? existing.max_payload_kg : max_payload_kg,
+        max_pallet_slots: max_pallet_slots === undefined ? existing.max_pallet_slots : max_pallet_slots,
+        reefer_temp_range: reefer_temp_range === undefined ? existing.reefer_temp_range : reefer_temp_range,
+        estimated_trip_cost: estimated_trip_cost === undefined
+          ? existing.estimated_trip_cost
+          : estimated_trip_cost == null ? null : String(estimated_trip_cost),
         updated_at: new Date(),
       })
       .where(eq(trucks.id, id));
@@ -124,6 +138,61 @@ export const updateTruck: RequestHandler = async (req: AuthRequest, res) => {
     res.json(updated);
   } catch (error) {
     console.error("Error updating truck:", error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+const FLEET_SETTING_DEFAULTS: FleetSettings = {
+  avg_pallet_weight_kg: 500,
+  min_truck_utilization_percent: 50,
+};
+
+export async function readFleetSettings(): Promise<FleetSettings> {
+  const rows = await db.query.app_settings.findMany({
+    where: inArray(app_settings.key, Object.keys(FLEET_SETTING_DEFAULTS)),
+  });
+  const stored = new Map(rows.map((row) => [row.key, Number(row.value)]));
+  return {
+    avg_pallet_weight_kg: stored.get("avg_pallet_weight_kg") ?? FLEET_SETTING_DEFAULTS.avg_pallet_weight_kg,
+    min_truck_utilization_percent: stored.get("min_truck_utilization_percent") ?? FLEET_SETTING_DEFAULTS.min_truck_utilization_percent,
+  };
+}
+
+export const getFleetSettings: RequestHandler = async (_req, res) => {
+  try {
+    res.json(await readFleetSettings());
+  } catch (error) {
+    console.error("Error fetching fleet settings:", error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+export const updateFleetSettings: RequestHandler = async (req: AuthRequest, res) => {
+  const parsed = UpdateFleetSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0].message });
+  }
+
+  const updates = Object.entries(parsed.data).filter((entry): entry is [string, number] => entry[1] !== undefined);
+
+  try {
+    await db.transaction(async (tx) => {
+      for (const [key, numeric] of updates) {
+        const value = String(numeric);
+        await tx
+          .insert(app_settings)
+          .values({ key, value })
+          .onConflictDoUpdate({ target: app_settings.key, set: { value, updated_at: new Date() } });
+      }
+    });
+
+    const settings = await readFleetSettings();
+    if (req.user) {
+      await logAction(req.user.userId, "update", "fleet_settings", updates.map(([key]) => key).join(","), undefined, { ...settings });
+    }
+    res.json(settings);
+  } catch (error) {
+    console.error("Error updating fleet settings:", error);
     res.status(500).json({ error: "Internal server error" });
   }
 };

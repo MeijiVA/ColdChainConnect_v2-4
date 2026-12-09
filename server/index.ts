@@ -56,6 +56,8 @@ import {
   createTruck,
   updateTruck,
   deleteTruck,
+  getFleetSettings,
+  updateFleetSettings,
 } from "./routes/trucks";
 import {
   listBookings,
@@ -223,6 +225,8 @@ export function createServer() {
   app.post("/api/trucks", authMiddleware, requireRole("admin"), createTruck);
   app.patch("/api/trucks/:id", authMiddleware, requireRole("admin"), updateTruck);
   app.delete("/api/trucks/:id", authMiddleware, requireRole("admin"), deleteTruck);
+  app.get("/api/fleet-settings", authMiddleware, getFleetSettings);
+  app.patch("/api/fleet-settings", authMiddleware, requireRole("admin"), updateFleetSettings);
 
   // Bookings routes
   app.get("/api/bookings", authMiddleware, listBookings);

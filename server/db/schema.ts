@@ -233,12 +233,24 @@ export const trucks = pgTable("trucks", {
   driver_id: text("driver_id").references(() => drivers.id),
   agent_id: text("agent_id").references(() => agents.id, { onDelete: "set null" }),
   status: truckStatusEnum("status").default("available"),
+  truck_type: text("truck_type"),
+  wheels: integer("wheels"),
+  max_payload_kg: integer("max_payload_kg"),
+  max_pallet_slots: integer("max_pallet_slots"),
+  reefer_temp_range: text("reefer_temp_range"),
+  estimated_trip_cost: decimal("estimated_trip_cost", { precision: 12, scale: 2 }),
   created_at: timestamp("created_at").defaultNow().notNull(),
   updated_at: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => [
   index("trucks_driver_id_idx").on(table.driver_id),
   index("trucks_agent_id_idx").on(table.agent_id),
 ]);
+
+export const app_settings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updated_at: timestamp("updated_at").defaultNow().notNull(),
+});
 
 // Bookings table
 export const bookings = pgTable("bookings", {

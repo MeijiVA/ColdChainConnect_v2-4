@@ -10,6 +10,7 @@ import { evaluateCreditRules } from "../services/credit-rules";
 import { estimateOrderTotal, loadCustomerCredit } from "../services/customer-credit";
 import { getAgentDistricts, getAgentOrderIds, getDistrictAgentUserId } from "../services/agent-bookings";
 import { getAvailableUnitsByProduct, releaseBookingReservationsTx, reserveBookingItemsTx } from "../services/inventory-reservations";
+import { findMinimumOrderShortfall } from "../services/minimum-order";
 
 class StockReservationConflict extends Error {
   constructor(readonly productId: string, readonly available: number, readonly requested: number) {
@@ -150,6 +151,15 @@ export const createBooking: RequestHandler = async (req: AuthRequest, res) => {
       !item?.product_id || !Number.isInteger(Number(item.qty_ordered)) || Number(item.qty_ordered) <= 0,
     )) {
       return res.status(400).json({ error: "Each item needs a product_id and a positive integer qty_ordered" });
+    }
+
+    const shortfall = await findMinimumOrderShortfall(items);
+    if (shortfall) {
+      return res.status(400).json({
+        error: `This order is below the minimum viable load: at least ${shortfall.minPallets} pallets or ${shortfall.minKg.toLocaleString("en-US")} kg is needed (${shortfall.percent}% of ${shortfall.truck.license_plate}, the smallest active truck). This order is about ${shortfall.pallets} pallets and ${shortfall.kg.toLocaleString("en-US")} kg.`,
+        code: "ORDER_BELOW_MINIMUM",
+        shortfall,
+      });
     }
 
     const credit = await loadCustomerCredit(customer_id);

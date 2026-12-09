@@ -58,8 +58,7 @@ function ReceiptModal({ invoice, onClose, printOnly = false }: ReceiptModalProps
   const snapshotGross = parseFloat(invoice.gross_amount || "0");
   const computedGross = items.reduce((s, i) => s + parseFloat(i.amount), 0);
   const gross    = snapshotGross > 0 ? snapshotGross : computedGross;
-  const DISCOUNT = parseFloat(invoice.discount_rate || "0.02");
-  const discount = parseFloat(invoice.discount_amount || "0") || gross * DISCOUNT;
+  const discount = parseFloat(invoice.discount_amount || "0");
   const total    = parseFloat(invoice.total_amount    || "0") || gross - discount;
   const creditApplied = Math.min(total, Math.max(0, parseFloat(invoice.credit_applied_amount || "0")));
   const amountDue = Math.max(0, total - creditApplied);
@@ -216,14 +215,15 @@ function ReceiptModal({ invoice, onClose, printOnly = false }: ReceiptModalProps
                 <td className="border-r border-black px-2 py-1 text-right font-bold">GROSS</td>
                 <td className="px-2 py-1 text-right">₱ {fmt(gross)}</td>
               </tr>
-              {/* Less discount row */}
-              <tr>
-                <td className="border-r border-black px-2 py-1" colSpan={5}></td>
-                <td className="border-r border-black px-2 py-1 text-right font-bold">
-                  LESS {Number((parseFloat(invoice.discount_rate || "0.02") * 100).toFixed(2))}%
-                </td>
-                <td className="px-2 py-1 text-right">{fmt(discount)}</td>
-              </tr>
+              {discount > 0 && (
+                <tr>
+                  <td className="border-r border-black px-2 py-1" colSpan={5}></td>
+                  <td className="border-r border-black px-2 py-1 text-right font-bold">
+                    LESS {Number((parseFloat(invoice.discount_rate || "0") * 100).toFixed(2))}%
+                  </td>
+                  <td className="px-2 py-1 text-right">{fmt(discount)}</td>
+                </tr>
+              )}
               {creditApplied > 0 && (
                 <tr>
                   <td className="border-r border-black px-2 py-1" colSpan={5}></td>
@@ -489,9 +489,8 @@ export function Invoicing() {
                   ? snapshotGross
                   : legacyItems.reduce((s, bi) => s + parseFloat(bi.product?.price || "0") * bi.qty_ordered, 0);
                 const gross = snapshotGross > 0 ? snapshotGross : computedGross;
-                const DISCOUNT = parseFloat(inv.discount_rate || "0.02");
                 const snapshotTotal = parseFloat(inv.total_amount || "0");
-                const total = snapshotTotal > 0 ? snapshotTotal : gross * (1 - DISCOUNT);
+                const total = snapshotTotal > 0 ? snapshotTotal : gross - parseFloat(inv.discount_amount || "0");
                 const amountDue = Math.max(0, total - Number(inv.credit_applied_amount || 0));
                 const fmt = (n: number) =>
                   n.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

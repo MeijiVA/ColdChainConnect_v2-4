@@ -89,6 +89,7 @@ export const STAFF_API_MODULES: Record<string, ModulePermission[]> = {
   "/inventory-batches": ["order-fulfillment"],
   "/drivers": ["manage-accounts", "delivery-operations"],
   "/trucks": ["delivery-operations"],
+  "/fleet-settings": ["delivery-operations"],
   "/deliveries": ["delivery-operations"],
   "/receipts": ["delivery-operations", "accounting"],
   "/payments": ["accounting"],
@@ -114,5 +115,6 @@ export const STAFF_READ_API_MODULES: Record<string, ModulePermission[]> = {
   "/customers": ["order-fulfillment"],
   "/products": ["order-fulfillment"],
   "/trucks": ["order-fulfillment"],
+  "/fleet-settings": ["order-fulfillment"],
   "/deliveries": ["order-fulfillment"],
 };
