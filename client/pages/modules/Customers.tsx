@@ -1,14 +1,14 @@
 import { PageDialog } from "@/components/shared/PageDialog";
 import { useNewRows } from "@/lib/unseen";
 import { StatCard } from "@/components/shared/StatCard";
-import { Store, Receipt, BarChart3, MapPin } from "lucide-react";
+import { Store, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { confirmAction } from "@/lib/confirm";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useAuth } from "../../hooks/useAuth";
 import { useCan } from "@/hooks/useCan";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
-import { Customer, Truck, formatCustomerAddress, totalDiscountRate } from "@shared/api";
+import { Customer, Truck, formatCustomerAddress } from "@shared/api";
 import { ExcelActionsDropdown } from "@/components/ExcelActionsDropdown";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { ExcelImportDialog } from "@/components/ExcelImportDialog";
@@ -20,11 +20,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RecordTitleButton } from "@/components/RecordTitleButton";
 import { TableBulkAction, TableFilterSelect, TableToolbar } from "@/components/TableToolbar";
-import {
-  CustomerDiscountEditor,
-  DiscountRow,
-  formatPercent,
-} from "@/components/CustomerDiscountEditor";
 import { CustomerLocationPicker } from "@/components/CustomerLocationPicker";
 import { CustomerLocationMap } from "@/components/CustomerLocationMap";
 
@@ -46,7 +41,6 @@ interface CustomerForm {
   contact_info: string;
   credit_limit: string;
   credit_terms_days: string;
-  discounts: DiscountRow[];
 }
 
 const customerExcelColumns: ExcelColumn[] = [
@@ -64,7 +58,6 @@ const customerExcelColumns: ExcelColumn[] = [
   { header: "Payment Type", key: "payment_type", width: 16 },
   { header: "Credit Limit", key: "credit_limit", width: 14 },
   { header: "Credit Terms Days", key: "credit_terms_days", width: 18 },
-  { header: "Discounts JSON", key: "discounts_json", width: 42 },
 ];
 
 
@@ -114,22 +107,6 @@ function ViewCustomerPage({ customer, canEdit, onClose, onEdit }: { customer: Cu
             <DetailField label="Credit Terms">{customer.credit_terms_days ? `${customer.credit_terms_days} days` : "—"}</DetailField>
             <DetailField label="Created">{new Date(customer.created_at).toLocaleDateString()}</DetailField>
             <DetailField label="Last Updated">{new Date(customer.updated_at).toLocaleDateString()}</DetailField>
-            <DetailField label="Discounts" className="sm:col-span-2 xl:col-span-3">
-              {customer.discounts && customer.discounts.length > 0 ? (
-                <ul className="space-y-1">
-                  {customer.discounts.map((discount) => (
-                    <li key={discount.id ?? discount.label}>
-                      {discount.label}: {formatPercent(Number(discount.rate))}%
-                    </li>
-                  ))}
-                  <li className="font-semibold">
-                    Total: {formatPercent(totalDiscountRate(customer.discounts))}%
-                  </li>
-                </ul>
-              ) : (
-                "—"
-              )}
-            </DetailField>
           </div>
           <div className="space-y-2 border-t border-border p-4 lg:border-l lg:border-t-0">
             <div className="text-xs font-semibold text-muted-foreground">Delivery point</div>
@@ -329,13 +306,6 @@ function CustomerModal({
             </div>
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-foreground">Discounts</label>
-            <CustomerDiscountEditor
-              rows={formData.discounts}
-              onChange={(discounts) => setFormData({ ...formData, discounts })}
-            />
-          </div>
         </div>
 
         <div className="sticky bottom-0 flex justify-end gap-2 rounded-b-2xl border-t border-border bg-muted px-6 py-4">
@@ -375,7 +345,6 @@ export function Customers({ onBack }: CustomersProps) {
     contact_info: "",
     credit_limit: "",
     credit_terms_days: "30",
-    discounts: [],
   });
   const { token } = useAuth();
   const canManageCustomers = useCan("customer:manage");
@@ -436,7 +405,6 @@ export function Customers({ onBack }: CustomersProps) {
       payment_type: customer.payment_type ?? "",
       credit_limit: customer.credit_limit ? Number(customer.credit_limit) : "",
       credit_terms_days: customer.credit_terms_days ?? 30,
-      discounts_json: JSON.stringify((customer.discounts ?? []).map(({ label, rate }) => ({ label, rate: Number(rate) }))),
     })));
   };
 
@@ -481,12 +449,6 @@ export function Customers({ onBack }: CustomersProps) {
     currentPage * itemsPerPage
   );
 
-  const averageDiscountRate =
-    customers.length > 0
-      ? customers.reduce((sum, customer) => sum + totalDiscountRate(customer.discounts), 0) /
-        customers.length
-      : 0;
-
   const openAddModal = () => {
     setEditingCustomer(null);
     setFormData({
@@ -503,7 +465,6 @@ export function Customers({ onBack }: CustomersProps) {
       contact_info: "",
       credit_limit: "",
       credit_terms_days: "30",
-      discounts: [],
     });
     setIsModalOpen(true);
   };
@@ -524,10 +485,6 @@ export function Customers({ onBack }: CustomersProps) {
       contact_info: customer.contact_info ?? "",
       credit_limit: customer.credit_limit ?? "",
       credit_terms_days: String(customer.credit_terms_days ?? 30),
-      discounts: (customer.discounts ?? []).map((discount) => ({
-        label: discount.label,
-        percent: String(Number(discount.rate) * 100),
-      })),
     });
     setIsModalOpen(true);
   };
@@ -539,13 +496,6 @@ export function Customers({ onBack }: CustomersProps) {
         ? `/api/customers/${editingCustomer.id}`
         : "/api/customers";
       const method = editingCustomer ? "PATCH" : "POST";
-
-      const discounts = formData.discounts
-        .filter((discount) => discount.label.trim() && Number(discount.percent) > 0)
-        .map((discount) => ({
-          label: discount.label.trim(),
-          rate: Number(discount.percent) / 100,
-        }));
 
       const response = await fetch(url, {
         method,
@@ -567,7 +517,6 @@ export function Customers({ onBack }: CustomersProps) {
           contact_info: formData.contact_info || undefined,
           credit_limit: formData.credit_limit.trim() === "" ? null : Number(formData.credit_limit),
           credit_terms_days: Number(formData.credit_terms_days),
-          discounts,
         }),
       });
 
@@ -647,7 +596,7 @@ export function Customers({ onBack }: CustomersProps) {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="page-title">Customer Management</h1>
-          <p className="page-subtitle">Manage customer stores, contacts, and discount settings</p>
+          <p className="page-subtitle">Manage customer stores and contacts</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -671,14 +620,6 @@ export function Customers({ onBack }: CustomersProps) {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard label="Total Customers" value={customers.length.toString()} icon={Store} />
-        <StatCard
-          label="Avg Discount"
-          value={`${formatPercent(averageDiscountRate)}%`} icon={Receipt}
-        />
-        <StatCard
-          label="With Discounts"
-          value={customers.filter((customer) => (customer.discounts?.length ?? 0) > 0).length.toString()} icon={BarChart3}
-        />
         <StatCard label="Districts" value={customerDistricts.length.toString()} icon={MapPin} />
       </div>
 

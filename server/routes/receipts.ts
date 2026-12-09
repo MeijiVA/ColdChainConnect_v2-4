@@ -16,6 +16,7 @@ import {
 } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
 import { logAction } from "../middleware/audit-logger";
+import { estimateInvoicePallets, paymentRuleViolation } from "../services/payment-rules";
 
 // ─── GET /api/receipts ────────────────────────────────────────────────────────
 // Returns all receipts (joined data is resolved on the client via separate
@@ -157,6 +158,18 @@ export const confirmDeliveryItem: RequestHandler = async (
     const remainingCents = Math.max(0, amountDueCents - collectedCents);
     const overpaidCents = Math.max(0, collectedCents - amountDueCents);
     const isFullyPaid = remainingCents === 0;
+
+    if (collectedCents > 0) {
+      const ruleError = paymentRuleViolation({
+        method: payment_method,
+        reference: payment_reference,
+        amountDueCents,
+        priorCollectedCents: 0,
+        paymentCents: collectedCents,
+        estimatedPallets: await estimateInvoicePallets(item.invoice_id),
+      });
+      if (ruleError) return res.status(400).json({ error: ruleError });
+    }
 
     // 3. Load the parent delivery to get the truck_id
     const delivery = await db.query.deliveries.findFirst({
@@ -398,6 +411,14 @@ export const recordDeliveryItemPayment: RequestHandler = async (
       return res.status(403).json({ error: "Not authorized to record payment for this delivery" });
     }
 
+    const [invoiceTotals] = await db.select({
+      total_amount: invoices.total_amount,
+      gross_amount: invoices.gross_amount,
+      credit_applied_amount: invoices.credit_applied_amount,
+    }).from(invoices).where(eq(invoices.id, item.invoice_id));
+    const amountDueCents = Math.max(0, Math.round(Number(invoiceTotals.total_amount ?? invoiceTotals.gross_amount ?? 0) * 100) - Math.round(Number(invoiceTotals.credit_applied_amount ?? 0) * 100));
+    const estimatedPallets = await estimateInvoicePallets(item.invoice_id);
+
     let result: { paymentCents: number; remainingCents: number; overpaidCents: number; isFullyPaid: boolean; duplicate: boolean };
     try {
       // One transaction with the AR row locked: two simultaneous submissions
@@ -428,6 +449,15 @@ export const recordDeliveryItemPayment: RequestHandler = async (
         if (paymentCents <= 0) {
           throw new PaymentConflict(400, "Payment amount must be greater than zero");
         }
+        const ruleError = paymentRuleViolation({
+          method: payment_method,
+          reference: payment_reference,
+          amountDueCents,
+          priorCollectedCents: Math.round(Number(existingReceipt?.cash_collected_amount ?? 0) * 100),
+          paymentCents,
+          estimatedPallets,
+        });
+        if (ruleError) throw new PaymentConflict(400, ruleError);
         const remainingCents = Math.max(0, outstandingCents - paymentCents);
         const overpaidCents = Math.max(0, paymentCents - outstandingCents);
         const isFullyPaid = remainingCents === 0;
