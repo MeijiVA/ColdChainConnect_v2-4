@@ -31,11 +31,11 @@ export function TruckFleetSummary({ truck, palletCount, avgPalletWeightKg }: {
     { label: "Wheels", value: truck.wheels ? `${truck.wheels}-Wheeler` : "—" },
     { label: "Pallet slots", value: truck.max_pallet_slots ?? "—" },
     { label: "Max payload", value: truck.max_payload_kg ? `${truck.max_payload_kg.toLocaleString()} kg` : "—" },
-    { label: "Pallet weight", value: `${avgPalletWeightKg.toLocaleString()} kg` },
+    { label: "Current load", value: `${totalKg.toLocaleString()} kg · ${palletCount} pallet${palletCount === 1 ? "" : "s"}` },
   ];
 
   return (
-    <div className="border-t border-border pt-3 space-y-3">
+    <div className="border-t border-border pt-3">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
         {specs.map((spec) => (
           <div key={spec.label}>
@@ -44,9 +44,6 @@ export function TruckFleetSummary({ truck, palletCount, avgPalletWeightKg }: {
           </div>
         ))}
       </dl>
-      <p className="text-xs text-muted-foreground">
-        Load: {palletCount} pallet{palletCount === 1 ? "" : "s"} · {totalKg.toLocaleString()} kg
-      </p>
     </div>
   );
 }
