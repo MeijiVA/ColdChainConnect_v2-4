@@ -20,7 +20,7 @@ import { Delivery, DeliveryItem, Truck, Invoice, Customer, Driver, Agent, Pallet
 import { TruckLoad, TruckLoadStop } from "@/components/delivery/TruckLoad";
 import { TruckSpecFields, TruckSpecForm, emptyTruckSpecForm, truckSpecFormFrom, truckSpecPayload } from "@/components/delivery/TruckSpecFields";
 import { TruckCapacityPanel, truckCapacityStatus } from "@/components/delivery/TruckCapacityPanel";
-import { TruckFleetSummary } from "@/components/delivery/TruckFleetSummary";
+import { TruckFleetSummary, TruckUtilizationBadge } from "@/components/delivery/TruckFleetSummary";
 
 // ─── Extended types ────────────────────────────────────────────────────────────
 
@@ -261,6 +261,7 @@ export function DeliveryDispatch() {
         runLabel: `${formatRunDate(delivery)} · ${formatRunTime(delivery.scheduled_time)}`,
         pallets: item.invoice ? pallets.filter((pallet) => pallet.order_id === item.invoice!.booking_id) : [],
       })));
+  const truckLoadPalletCount = truckLoadStops.reduce((sum, stop) => sum + stop.pallets.length, 0);
 
   const handleConfirm = (delivery: DeliveryExt, item: DeliveryItemExt) => {
     setPaymentItem({ delivery, item });
@@ -422,7 +423,8 @@ export function DeliveryDispatch() {
             <p className="font-rajdhani font-bold text-foreground text-lg mt-0.5">{selectedTruck!.license_plate}</p>
             <p className="text-xs text-muted-foreground">{selectedTruck!.district}</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <TruckUtilizationBadge truck={selectedTruck!} palletCount={truckLoadPalletCount} avgPalletWeightKg={fleetSettings.avg_pallet_weight_kg} />
             <span className={`px-2 py-0.5 rounded text-xs font-semibold ${statusBadgeClass(selectedTruck!.status)}`}>
               {truckStatusLabel(selectedTruck!.status)}
             </span>
@@ -436,7 +438,7 @@ export function DeliveryDispatch() {
 
         <TruckFleetSummary
           truck={selectedTruck!}
-          palletCount={truckLoadStops.reduce((sum, stop) => sum + stop.pallets.length, 0)}
+          palletCount={truckLoadPalletCount}
           avgPalletWeightKg={fleetSettings.avg_pallet_weight_kg}
         />
 
