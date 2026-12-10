@@ -296,6 +296,7 @@ export function AgentDeliverySchedule() {
     paymentReference?: string,
     paymentId?: string,
     notes?: string,
+    deliveredCounts?: Record<string, number>,
   ) => {
     if (!token || !paymentStop) return;
     const { delivery, stop, mode } = paymentStop;
@@ -325,6 +326,7 @@ export function AgentDeliverySchedule() {
                   payment_reference: paymentReference,
                   payment_id: paymentId,
                   notes,
+                  delivered_counts: deliveredCounts,
                 },
           ),
         },

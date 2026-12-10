@@ -84,6 +84,8 @@ import {
   removeDeliveryItem,
 } from "./routes/deliveries";
 import { listReceipts, confirmDeliveryItem, recordDeliveryItemPayment } from "./routes/receipts";
+import { getOrderLoadCheck, overrideLoadMismatch, recordGateOut } from "./routes/load-check";
+import { requireDeliveredCounts, requireGateOutBeforeShipping } from "./middleware/load-check";
 import { listAuditLogs } from "./routes/audit";
 import { downloadBackup } from "./routes/backup";
 import {
@@ -267,7 +269,7 @@ export function createServer() {
 
   // Receipts routes
   app.get("/api/receipts", authMiddleware, listReceipts);
-  app.post("/api/deliveries/:id/items/:itemId/confirm", authMiddleware, requirePermission("delivery:confirm"), confirmDeliveryItem);
+  app.post("/api/deliveries/:id/items/:itemId/confirm", authMiddleware, requirePermission("delivery:confirm"), requireDeliveredCounts, confirmDeliveryItem);
   app.post("/api/deliveries/:id/items/:itemId/payment", authMiddleware, requirePermission("delivery:confirm"), recordDeliveryItemPayment);
 
   // Payment verification (accounting)
@@ -315,12 +317,16 @@ export function createServer() {
   app.get("/api/pallets", authMiddleware, listPallets);
   app.get("/api/pallets/:id", authMiddleware, getPallet);
   app.post("/api/pallets", authMiddleware, createPallet);
-  app.patch("/api/pallets/:id/status", authMiddleware, requireRole("admin", "agent"), updatePalletStatus);
+  app.patch("/api/pallets/:id/status", authMiddleware, requireRole("admin", "agent"), requireGateOutBeforeShipping, updatePalletStatus);
   app.patch("/api/pallets/:id/approve", authMiddleware, requireRole("admin", "agent"), approvePallet);
   app.delete("/api/pallets/:id", authMiddleware, requireRole("admin"), deletePalletForOrder);
   app.get("/api/products/inventory", authMiddleware, getProductInventory);
   app.get("/api/products/:productId/stock", authMiddleware, getProductStock);
   app.get("/api/orders/:orderId/suggested-batches", authMiddleware, suggestBatches);
+  // Zero-trust load check: staff count the load at gate-out; only an admin can approve a mismatch.
+  app.get("/api/orders/:orderId/load-check", authMiddleware, requireRole("admin", "staff"), getOrderLoadCheck);
+  app.post("/api/orders/:orderId/gate-out", authMiddleware, requireRole("admin", "staff"), recordGateOut);
+  app.post("/api/orders/:orderId/load-override", authMiddleware, requireRole("admin"), overrideLoadMismatch);
 
   return app;
 }

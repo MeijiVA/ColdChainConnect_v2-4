@@ -203,6 +203,9 @@ const POLICY: Record<string, Policy> = {
   "GET /api/products/inventory": agentAnd("product-customer", "order-fulfillment"),
   "GET /api/products/:productId/stock": agentAnd("product-customer", "order-fulfillment"),
   "GET /api/orders/:orderId/suggested-batches": agentAnd("order-fulfillment"),
+  "GET /api/orders/:orderId/load-check": staffOnly("order-fulfillment"),
+  "POST /api/orders/:orderId/gate-out": staffOnly("order-fulfillment"),
+  "POST /api/orders/:orderId/load-override": ADMIN_ONLY,
 };
 
 interface Persona {

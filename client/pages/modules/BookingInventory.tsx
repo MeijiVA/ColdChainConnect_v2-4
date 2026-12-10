@@ -14,6 +14,7 @@ import { PalletStats } from "@/components/pallets/PalletStats";
 import { PalletToolbar, PalletStatusFilter } from "@/components/pallets/PalletToolbar";
 import { PalletTable, PalletEntry } from "@/components/pallets/PalletTable";
 import { PalletDetail } from "@/components/pallets/PalletDetail";
+import { LoadCheckPanel } from "@/components/pallets/LoadCheckPanel";
 import { DeliverySheet, DeliverySheetSection } from "@/components/pallets/DeliverySheet";
 import { DatePresetFilter, isInDatePreset } from "@/components/pallets/palletUtils";
 import { confirmAction } from "@/lib/confirm";
@@ -304,6 +305,7 @@ export function BookingInventory() {
       <PalletStats pallets={visiblePallets} />
 
       {selected ? (
+        <>
         <PalletDetail
           pallet={selected.pallet}
           order={bookings.find((b) => b.id === selected.pallet.order_id) ?? null}
@@ -322,6 +324,10 @@ export function BookingInventory() {
           isUpdatingStatus={isUpdatingStatus}
           onBack={() => setSelectedPalletId(null)}
         />
+        {(isAdmin || user?.role === "staff") && (
+          <LoadCheckPanel orderId={selected.pallet.order_id} token={token} isAdmin={isAdmin} getProductName={getProductName} />
+        )}
+        </>
       ) : (
         <>
           <PalletToolbar

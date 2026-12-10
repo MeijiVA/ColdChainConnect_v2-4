@@ -1,7 +1,8 @@
 import type { Response } from "express";
 import { randomUUID } from "crypto";
 import { db } from "../db";
-import { audit_logs } from "../db/schema";
+import { eq } from "drizzle-orm";
+import { audit_logs, users } from "../db/schema";
 import type { AuthRequest } from "./auth";
 
 export async function logAction(
@@ -18,9 +19,11 @@ export async function logAction(
       return;
     }
 
+    const [user] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
     await db.insert(audit_logs).values({
       id: randomUUID(),
       user_id: userId,
+      role: user?.role ?? null,
       action,
       resource_type: resourceType,
       resource_id: resourceId,
