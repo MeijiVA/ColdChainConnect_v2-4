@@ -20,6 +20,7 @@ import { Delivery, DeliveryItem, Truck, Invoice, Customer, Driver, Agent, Pallet
 import { TruckLoad, TruckLoadStop } from "@/components/delivery/TruckLoad";
 import { TruckSpecFields, TruckSpecForm, emptyTruckSpecForm, truckSpecFormFrom, truckSpecPayload } from "@/components/delivery/TruckSpecFields";
 import { TruckCapacityPanel, truckCapacityStatus } from "@/components/delivery/TruckCapacityPanel";
+import { TruckFleetSummary } from "@/components/delivery/TruckFleetSummary";
 
 // ─── Extended types ────────────────────────────────────────────────────────────
 
@@ -432,6 +433,12 @@ export function DeliveryDispatch() {
             )}
           </div>
         </div>
+
+        <TruckFleetSummary
+          truck={selectedTruck!}
+          palletCount={truckLoadStops.reduce((sum, stop) => sum + stop.pallets.length, 0)}
+          avgPalletWeightKg={fleetSettings.avg_pallet_weight_kg}
+        />
 
         {/* Driver — assigned to the truck for this run */}
         <div className="border-t border-border pt-3">
