@@ -436,7 +436,7 @@ export interface DriverScheduleStop {
     total_amount: string | null;
     credit_applied_amount?: string | null;
     payment_status: string;
-    invoice_items: { id: string; product_name: string; qty_ordered: number }[];
+    invoice_items: { id: string; product_id: string; product_name: string; qty_ordered: number }[];
   };
 }
 

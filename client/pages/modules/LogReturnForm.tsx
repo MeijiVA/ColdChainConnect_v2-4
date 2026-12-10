@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAuth } from "@/hooks/useAuth";
 
 type ReturnType = "good" | "damaged";
 
@@ -26,6 +27,10 @@ export function LogReturnForm({
   const [returnType, setReturnType] = useState<ReturnType>("good");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
+  // Set when the server says the 72-hour window has passed; only an admin may then override, with a reason.
+  const [windowExpired, setWindowExpired] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
+  const isAdmin = useAuth().user?.role === "admin";
 
   const customerInvoices = customerId
     ? invoices.filter((inv) => invoiceCustomerId(inv, customers) === customerId)
@@ -60,9 +65,11 @@ export function LogReturnForm({
     setItems([{ product_id: "", qty_returned: 1 }]);
     setReturnType("good");
     setReason("");
+    setWindowExpired(false);
+    setOverrideReason("");
   };
 
-  const handleSave = async () => {
+  const handleSave = async (override = false) => {
     if (!customerId || !invoiceId || items.some((item) => !item.product_id || !Number.isInteger(item.qty_returned) || item.qty_returned < 1)) {
       toast.error("Select a product and enter a valid quantity for every item.");
       return;
@@ -82,9 +89,14 @@ export function LogReturnForm({
           items,
           return_type: returnType,
           reason,
+          ...(override ? { override_late_return: true, override_reason: overrideReason.trim() } : {}),
         }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const result = await res.json().catch(() => ({}));
+        if (result.code === "RETURN_WINDOW_EXPIRED") setWindowExpired(true);
+        throw new Error(result.error ?? `Request failed (${res.status})`);
+      }
       reset();
       onSaved();
     } catch (err) {
@@ -221,11 +233,23 @@ export function LogReturnForm({
             placeholder="Describe why the goods are being returned…"
             className="min-h-16 resize-none" />
         </div>
+
+        {windowExpired && isAdmin && (
+          <div className="rounded-lg border border-warning/30 bg-warning-soft p-3 space-y-2">
+            <label htmlFor="logreturnform-override-reason" className="block text-xs font-semibold text-warning">
+              The 72-hour return window has passed. Admin override reason *
+            </label>
+            <Textarea id="logreturnform-override-reason" value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} rows={2} className="min-h-16 resize-none" />
+            <Button type="button" variant="outline" onClick={() => void handleSave(true)} disabled={saving || !overrideReason.trim()}>
+              Submit with admin override
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="flex justify-end gap-2 p-5 border-t border-border flex-shrink-0">
         <Button type="button" variant="ghost" onClick={() => { reset(); onCancel(); }}>Cancel</Button>
-        <Button type="button" onClick={handleSave} disabled={!customerId || !invoiceId || items.some((item) => !item.product_id || !Number.isInteger(item.qty_returned) || item.qty_returned < 1 || overOrdered(item)) || saving}>
+        <Button type="button" onClick={() => void handleSave()} disabled={!customerId || !invoiceId || items.some((item) => !item.product_id || !Number.isInteger(item.qty_returned) || item.qty_returned < 1 || overOrdered(item)) || saving}>
           {saving ? "Saving…" : "Log Return"}
         </Button>
       </div>

@@ -26,7 +26,7 @@ const stop = (overrides: Partial<DriverScheduleStop> = {}): DriverScheduleStop =
     receipt_number: "INV-1",
     total_amount: "250.00",
     payment_status: "unpaid",
-    invoice_items: [{ id: "ii-1", product_name: "Ice cream", qty_ordered: 5 }],
+    invoice_items: [{ id: "ii-1", product_id: "p-1", product_name: "Ice cream", qty_ordered: 5 }],
   },
   ...overrides,
 });
@@ -66,6 +66,7 @@ describe("DriverStopCard actions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm delivery" }));
     const dialog = await screen.findByRole("dialog");
     // The modal opens on "Not paid", so this confirms with nothing collected.
+    fireEvent.change(within(dialog).getByLabelText("Units of Ice cream delivered"), { target: { value: "5" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm delivery" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -73,7 +74,7 @@ describe("DriverStopCard actions", () => {
     expect(url).toBe("/api/deliveries/del-1/items/item-1/confirm");
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bearer driver-token");
-    expect(JSON.parse(init.body)).toMatchObject({ is_paid: false, payment_amount: 0 });
+    expect(JSON.parse(init.body)).toMatchObject({ is_paid: false, payment_amount: 0, delivered_counts: { "p-1": 5 } });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -84,6 +85,7 @@ describe("DriverStopCard actions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm delivery" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Paid" }));
+    fireEvent.change(within(dialog).getByLabelText("Units of Ice cream delivered"), { target: { value: "5" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm delivery" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -107,6 +109,7 @@ describe("DriverStopCard actions", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Paid" }));
     fireEvent.change(within(dialog).getByLabelText("Amount collected (₱)"), { target: { value: "300" } });
     expect(within(dialog).getByText("Credit for next order: ₱50.00")).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Units of Ice cream delivered"), { target: { value: "5" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm delivery" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -128,6 +131,7 @@ describe("DriverStopCard actions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm delivery" }));
     const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Units of Ice cream delivered"), { target: { value: "5" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm delivery" }));
 
     expect((await within(dialog).findByRole("alert")).textContent).toMatch(/pallets/);

@@ -122,6 +122,7 @@ var schema_exports = /* @__PURE__ */ __exportAll({
 	invoice_items: () => invoice_items,
 	invoices: () => invoices,
 	invoicesRelations: () => invoicesRelations,
+	load_checks: () => load_checks,
 	orderItemReservationsRelations: () => orderItemReservationsRelations,
 	orderPalletItemsRelations: () => orderPalletItemsRelations,
 	orderPalletsRelations: () => orderPalletsRelations,
@@ -603,6 +604,7 @@ var agent_returns = pgTable("agent_returns", {
 var audit_logs = pgTable("audit_logs", {
 	id: text("id").primaryKey(),
 	user_id: text("user_id").notNull().references(() => users.id),
+	role: varchar("role", { length: 20 }),
 	action: text("action").notNull(),
 	resource_type: text("resource_type").notNull(),
 	resource_id: text("resource_id"),
@@ -610,6 +612,18 @@ var audit_logs = pgTable("audit_logs", {
 	after_state: text("after_state"),
 	created_at: timestamp("created_at").defaultNow().notNull()
 }, (table) => [index("audit_logs_user_id_idx").on(table.user_id), index("audit_logs_created_at_idx").on(table.created_at)]);
+var load_checks = pgTable("load_checks", {
+	order_id: text("order_id").primaryKey().references(() => bookings.id, { onDelete: "cascade" }),
+	gate_out: jsonb("gate_out").$type(),
+	gate_out_by: text("gate_out_by").references(() => users.id),
+	gate_out_at: timestamp("gate_out_at"),
+	gate_out_override: jsonb("gate_out_override").$type(),
+	delivered: jsonb("delivered").$type(),
+	delivered_by: text("delivered_by").references(() => users.id),
+	delivered_at: timestamp("delivered_at"),
+	delivery_override: jsonb("delivery_override").$type(),
+	updated_at: timestamp("updated_at").defaultNow().notNull()
+});
 var expenses = pgTable("expenses", {
 	id: text("id").primaryKey(),
 	category: text("category").notNull(),
@@ -1288,9 +1302,11 @@ var mfaLimiter = createAttemptLimiter({
 async function logAction(userId, action, resourceType, resourceId, beforeState, afterState) {
 	try {
 		if (!process.env.DATABASE_URL || !db.insert) return;
+		const [user] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
 		await db.insert(audit_logs).values({
 			id: randomUUID(),
 			user_id: userId,
+			role: user?.role ?? null,
 			action,
 			resource_type: resourceType,
 			resource_id: resourceId,
@@ -2986,6 +3002,8 @@ var getAgentSchedule = async (req, res) => {
 						},
 						with: {
 							invoice_items: { columns: {
+								product_id: true,
+								product_name: true,
 								qty_ordered: true,
 								unit_weight_kg: true
 							} },
@@ -3046,7 +3064,8 @@ var getAgentSchedule = async (req, res) => {
 					receipt_number: stop.invoice.receipt_number,
 					total_amount: stop.invoice.total_amount,
 					credit_applied_amount: stop.invoice.credit_applied_amount,
-					estimated_pallets: estimatePallets(stop.invoice.invoice_items, avg_pallet_weight_kg)
+					estimated_pallets: estimatePallets(stop.invoice.invoice_items, avg_pallet_weight_kg),
+					invoice_items: stop.invoice.invoice_items
 				} : null,
 				sale_agent: stop.invoice?.agent ? {
 					...stop.invoice.agent,
@@ -4773,6 +4792,197 @@ var recordDeliveryItemPayment = async (req, res) => {
 		res.json(updated);
 	} catch (error) {
 		console.error("Error recording delivery payment:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+//#endregion
+//#region server/services/load-check.ts
+/** A non-empty { product_id: positive whole number } map, or null. */
+function parseCounts(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const entries = Object.entries(value);
+	if (entries.length === 0 || entries.some(([, qty]) => !Number.isInteger(qty) || qty < 1)) return null;
+	return Object.fromEntries(entries);
+}
+/** Every product whose two counts differ; a product missing from one side counts as 0. */
+function diffCounts(expected, actual) {
+	return [...new Set([...Object.keys(expected), ...Object.keys(actual)])].map((product_id) => ({
+		product_id,
+		expected: expected[product_id] ?? 0,
+		actual: actual[product_id] ?? 0
+	})).filter((row) => row.expected !== row.actual);
+}
+/** An admin approval covers exactly the counts it was given for; any other count needs a new approval. */
+function isApproved(override, counts) {
+	return !!override && diffCounts(override.counts, counts).length === 0;
+}
+async function orderedCounts(orderId) {
+	const rows = await db.select({
+		product_id: booking_items.product_id,
+		qty: sql`sum(${booking_items.qty_ordered})::int`
+	}).from(booking_items).where(eq(booking_items.booking_id, orderId)).groupBy(booking_items.product_id);
+	return Object.fromEntries(rows.map((row) => [row.product_id, row.qty]));
+}
+async function getLoadCheck(orderId) {
+	const [check] = await db.select().from(load_checks).where(eq(load_checks.order_id, orderId));
+	return check;
+}
+//#endregion
+//#region server/routes/load-check.ts
+var recordGateOut = async (req, res) => {
+	const { orderId } = req.params;
+	const counts = parseCounts(req.body?.counts);
+	if (!counts) return res.status(400).json({ error: "counts must map each product_id to a positive whole number" });
+	try {
+		const pallets = await db.select({ status: order_pallets.status }).from(order_pallets).where(eq(order_pallets.order_id, orderId));
+		if (pallets.length === 0) return res.status(409).json({ error: "This order has no pallets to load" });
+		if (pallets.some((pallet) => pallet.status === "shipped")) return res.status(409).json({ error: "This order has already shipped, so its gate-out count is locked" });
+		const before = await getLoadCheck(orderId);
+		const now = /* @__PURE__ */ new Date();
+		const userId = req.user.userId;
+		await db.insert(load_checks).values({
+			order_id: orderId,
+			gate_out: counts,
+			gate_out_by: userId,
+			gate_out_at: now
+		}).onConflictDoUpdate({
+			target: load_checks.order_id,
+			set: {
+				gate_out: counts,
+				gate_out_by: userId,
+				gate_out_at: now,
+				updated_at: now
+			}
+		});
+		const mismatches = diffCounts(await orderedCounts(orderId), counts);
+		await logAction(userId, mismatches.length ? "gate_out_mismatch" : "gate_out_scan", "load_check", orderId, before?.gate_out ? { gate_out: before.gate_out } : void 0, {
+			gate_out: counts,
+			mismatches
+		});
+		if (mismatches.length) return res.status(409).json({
+			code: "LOAD_MISMATCH",
+			error: "The loaded count does not match the order. An admin must approve it before it can ship.",
+			mismatches
+		});
+		res.json({ match: true });
+	} catch (error) {
+		console.error("Error recording gate-out:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+var overrideLoadMismatch = async (req, res) => {
+	const { orderId } = req.params;
+	const { stage, reason } = req.body ?? {};
+	if (stage !== "gate_out" && stage !== "delivery") return res.status(400).json({ error: "stage must be gate_out or delivery" });
+	if (typeof reason !== "string" || reason.trim() === "") return res.status(400).json({ error: "reason is required" });
+	try {
+		const check = await getLoadCheck(orderId);
+		const counts = stage === "gate_out" ? check?.gate_out : check?.delivered;
+		if (!counts) return res.status(409).json({ error: "No count has been recorded at this stage to approve" });
+		const userId = req.user.userId;
+		const override = {
+			by: userId,
+			reason: reason.trim(),
+			at: (/* @__PURE__ */ new Date()).toISOString(),
+			counts
+		};
+		await db.update(load_checks).set(stage === "gate_out" ? {
+			gate_out_override: override,
+			updated_at: /* @__PURE__ */ new Date()
+		} : {
+			delivery_override: override,
+			updated_at: /* @__PURE__ */ new Date()
+		}).where(eq(load_checks.order_id, orderId));
+		await logAction(userId, "load_override", "load_check", orderId, void 0, {
+			stage,
+			...override
+		});
+		res.json(override);
+	} catch (error) {
+		console.error("Error overriding load mismatch:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+var getOrderLoadCheck = async (req, res) => {
+	try {
+		const { orderId } = req.params;
+		const [ordered, check] = await Promise.all([orderedCounts(orderId), getLoadCheck(orderId)]);
+		res.json({
+			order_id: orderId,
+			ordered,
+			...check ?? {}
+		});
+	} catch (error) {
+		console.error("Error reading load check:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+//#endregion
+//#region server/middleware/load-check.ts
+/** Mounted on PATCH /api/pallets/:id/status: nothing ships until the gate-out count equals the order
+* (or an admin approved that exact count). */
+var requireGateOutBeforeShipping = async (req, res, next) => {
+	try {
+		if (req.body?.status !== "shipped") return next();
+		const [pallet] = await db.select({
+			order_id: order_pallets.order_id,
+			status: order_pallets.status
+		}).from(order_pallets).where(eq(order_pallets.id, req.params.id));
+		if (!pallet || pallet.status === "shipped") return next();
+		const check = await getLoadCheck(pallet.order_id);
+		if (!check?.gate_out) return res.status(409).json({
+			code: "GATE_OUT_REQUIRED",
+			error: "Staff must scan the load at gate-out before this order can ship."
+		});
+		const mismatches = diffCounts(await orderedCounts(pallet.order_id), check.gate_out);
+		if (mismatches.length && !isApproved(check.gate_out_override, check.gate_out)) return res.status(409).json({
+			code: "LOAD_MISMATCH",
+			error: "The gate-out count does not match the order. An admin must approve it.",
+			mismatches
+		});
+		next();
+	} catch (error) {
+		console.error("Error checking gate-out before shipping:", error);
+		res.status(500).json({ error: "Internal server error" });
+	}
+};
+/** Mounted on POST /api/deliveries/:id/items/:itemId/confirm: the confirming user states the units
+* delivered per product; a mismatch with the gate-out count blocks until an admin approves it. */
+var requireDeliveredCounts = async (req, res, next) => {
+	try {
+		const [stop] = await db.select({
+			booking_id: invoices.booking_id,
+			status: delivery_items.status
+		}).from(delivery_items).innerJoin(invoices, eq(delivery_items.invoice_id, invoices.id)).where(and(eq(delivery_items.id, req.params.itemId), eq(delivery_items.delivery_id, req.params.id)));
+		if (!stop || stop.status === "completed") return next();
+		const check = await getLoadCheck(stop.booking_id);
+		if (!check?.gate_out) return next();
+		const delivered = parseCounts(req.body?.delivered_counts);
+		if (!delivered) return res.status(400).json({
+			code: "DELIVERED_COUNTS_REQUIRED",
+			error: "delivered_counts is required: the units received, by product."
+		});
+		const mismatches = diffCounts(check.gate_out, delivered);
+		const userId = req.user.userId;
+		const now = /* @__PURE__ */ new Date();
+		await db.update(load_checks).set({
+			delivered,
+			delivered_by: userId,
+			delivered_at: now,
+			updated_at: now
+		}).where(eq(load_checks.order_id, stop.booking_id));
+		await logAction(userId, mismatches.length ? "delivery_count_mismatch" : "delivery_count", "load_check", stop.booking_id, check.delivered ? { delivered: check.delivered } : void 0, {
+			delivered,
+			mismatches
+		});
+		if (mismatches.length && !isApproved(check.delivery_override, delivered)) return res.status(409).json({
+			code: "DELIVERY_MISMATCH",
+			error: "The delivered count does not match what left the warehouse. An admin must approve it.",
+			mismatches
+		});
+		next();
+	} catch (error) {
+		console.error("Error checking delivered counts:", error);
 		res.status(500).json({ error: "Internal server error" });
 	}
 };
@@ -7180,7 +7390,7 @@ function createServer() {
 	app.patch("/api/deliveries/:deliveryId/items/:itemId/status", authMiddleware, requireRole("admin"), updateDeliveryItemStatus);
 	app.delete("/api/deliveries/:deliveryId/items/:itemId", authMiddleware, requireRole("admin"), removeDeliveryItem);
 	app.get("/api/receipts", authMiddleware, listReceipts);
-	app.post("/api/deliveries/:id/items/:itemId/confirm", authMiddleware, requirePermission("delivery:confirm"), confirmDeliveryItem);
+	app.post("/api/deliveries/:id/items/:itemId/confirm", authMiddleware, requirePermission("delivery:confirm"), requireDeliveredCounts, confirmDeliveryItem);
 	app.post("/api/deliveries/:id/items/:itemId/payment", authMiddleware, requirePermission("delivery:confirm"), recordDeliveryItemPayment);
 	app.get("/api/payments/unverified", authMiddleware, requirePermission("payment:verify"), listUnverifiedPayments);
 	app.get("/api/payments/agents", authMiddleware, requirePermission("payment:verify"), listPaymentAgents);
@@ -7214,12 +7424,15 @@ function createServer() {
 	app.get("/api/pallets", authMiddleware, listPallets);
 	app.get("/api/pallets/:id", authMiddleware, getPallet);
 	app.post("/api/pallets", authMiddleware, createPallet);
-	app.patch("/api/pallets/:id/status", authMiddleware, requireRole("admin", "agent"), updatePalletStatus);
+	app.patch("/api/pallets/:id/status", authMiddleware, requireRole("admin", "agent"), requireGateOutBeforeShipping, updatePalletStatus);
 	app.patch("/api/pallets/:id/approve", authMiddleware, requireRole("admin", "agent"), approvePallet);
 	app.delete("/api/pallets/:id", authMiddleware, requireRole("admin"), deletePalletForOrder);
 	app.get("/api/products/inventory", authMiddleware, getProductInventory);
 	app.get("/api/products/:productId/stock", authMiddleware, getProductStock);
 	app.get("/api/orders/:orderId/suggested-batches", authMiddleware, suggestBatches);
+	app.get("/api/orders/:orderId/load-check", authMiddleware, requireRole("admin", "staff"), getOrderLoadCheck);
+	app.post("/api/orders/:orderId/gate-out", authMiddleware, requireRole("admin", "staff"), recordGateOut);
+	app.post("/api/orders/:orderId/load-override", authMiddleware, requireRole("admin"), overrideLoadMismatch);
 	return app;
 }
 //#endregion

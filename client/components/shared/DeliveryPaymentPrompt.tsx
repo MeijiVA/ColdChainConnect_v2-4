@@ -7,7 +7,7 @@ import { ONLINE_ONLY_PALLET_THRESHOLD, ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RA
 
 export interface DeliveryPaymentTarget {
   destination_customer: { store_name: string };
-  invoice: { id: string; receipt_number?: string | null; total_amount?: string | null; credit_applied_amount?: string | null; estimated_pallets?: number } | null;
+  invoice: { id: string; receipt_number?: string | null; total_amount?: string | null; credit_applied_amount?: string | null; estimated_pallets?: number; invoice_items?: { product_id: string; product_name: string; qty_ordered: number }[] } | null;
   outstanding_amount?: number;
 }
 
@@ -18,7 +18,7 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
   isConfirming: boolean;
   error?: string | null;
   onClose: () => void;
-  onConfirm: (isPaid: boolean, paymentAmount?: number, paymentMethod?: string, paymentReference?: string, paymentId?: string, notes?: string) => Promise<void>;
+  onConfirm: (isPaid: boolean, paymentAmount?: number, paymentMethod?: string, paymentReference?: string, paymentId?: string, notes?: string, deliveredCounts?: Record<string, number>) => Promise<void>;
 }) {
   const isRecordingPayment = mode === "payment";
   const invoiceAmount = Math.max(0, Number(stop.invoice?.total_amount ?? 0) - Number(stop.invoice?.credit_applied_amount ?? 0));
@@ -33,6 +33,13 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
   const [paymentMethod, setPaymentMethod] = useState(onlineOnly ? ONLINE_PAYMENT_METHOD : "cash");
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
+  // Zero-trust: the confirmer types what was handed over; blank on purpose, never prefilled from the order.
+  const deliveredItems = isRecordingPayment ? [] : stop.invoice?.invoice_items ?? [];
+  const [deliveredInput, setDeliveredInput] = useState<Record<string, string>>({});
+  const countsIncomplete = deliveredItems.some((item) => !/^\d+$/.test(deliveredInput[item.product_id] ?? ""));
+  const deliveredCounts = Object.fromEntries(deliveredItems
+    .map((item) => [item.product_id, Number(deliveredInput[item.product_id])] as const)
+    .filter(([, qty]) => qty > 0));
   const [paymentId] = useState(() => crypto.randomUUID());
   const paymentMethods = ([
     ["cash", "Cash"],
@@ -114,10 +121,21 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
         ) : (
           <p className="mt-4 rounded-lg border border-warning/30 bg-warning-soft p-3 text-xs text-warning">The outstanding balance will be recorded in Accounts Receivable.</p>
         )}
+        {deliveredItems.length > 0 && (
+          <fieldset className="mt-4 space-y-2 rounded-lg border border-border p-4">
+            <legend className="px-1 text-xs font-semibold text-foreground">Units delivered (count what you hand over)</legend>
+            {deliveredItems.map((item) => (
+              <label key={item.product_id} className="flex items-center justify-between gap-3 text-sm">
+                <span>{item.product_name}</span>
+                <Input type="number" inputMode="numeric" min="0" step="1" required value={deliveredInput[item.product_id] ?? ""} onChange={(event) => setDeliveredInput((current) => ({ ...current, [item.product_id]: event.target.value }))} aria-label={`Units of ${item.product_name} delivered`} className="w-24" />
+              </label>
+            ))}
+          </fieldset>
+        )}
         {error && <p role="alert" className="mt-4 text-sm text-red">{error}</p>}
         <div className="mt-5 flex gap-2 border-t border-border pt-4">
           <Button type="button" variant="ghost" onClick={onClose} disabled={isConfirming} className="min-h-11 h-auto flex-1">Cancel</Button>
-          <Button type="button" variant="success" onClick={() => void onConfirm(creditSettled || paymentStatus === "paid", creditSettled || paymentStatus === "unpaid" ? 0 : Number(paymentAmount), creditSettled || paymentStatus === "unpaid" ? undefined : paymentMethod, creditSettled || paymentStatus === "unpaid" ? undefined : paymentReference, paymentId, creditSettled || paymentStatus === "unpaid" ? undefined : paymentNotes)} disabled={isConfirming || (!creditSettled && paymentStatus !== "unpaid" && (!Number.isFinite(Number(paymentAmount)) || Number(paymentAmount) <= 0 || paidShort || partialOffTarget || referenceMissing))} className="min-h-11 h-auto flex-1">{isConfirming ? "Saving…" : isRecordingPayment ? "Save payment" : "Confirm delivery"}</Button>
+          <Button type="button" variant="success" onClick={() => void onConfirm(creditSettled || paymentStatus === "paid", creditSettled || paymentStatus === "unpaid" ? 0 : Number(paymentAmount), creditSettled || paymentStatus === "unpaid" ? undefined : paymentMethod, creditSettled || paymentStatus === "unpaid" ? undefined : paymentReference, paymentId, creditSettled || paymentStatus === "unpaid" ? undefined : paymentNotes, deliveredItems.length ? deliveredCounts : undefined)} disabled={isConfirming || countsIncomplete || (!creditSettled && paymentStatus !== "unpaid" && (!Number.isFinite(Number(paymentAmount)) || Number(paymentAmount) <= 0 || paidShort || partialOffTarget || referenceMissing))} className="min-h-11 h-auto flex-1">{isConfirming ? "Saving…" : isRecordingPayment ? "Save payment" : "Confirm delivery"}</Button>
         </div>
       </section>
     </div>

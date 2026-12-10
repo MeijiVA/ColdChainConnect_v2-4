@@ -578,6 +578,7 @@ export const audit_logs = pgTable("audit_logs", {
   user_id: text("user_id")
     .notNull()
     .references(() => users.id),
+  role: varchar("role", { length: 20 }),
   action: text("action").notNull(),
   resource_type: text("resource_type").notNull(),
   resource_id: text("resource_id"),
@@ -588,6 +589,25 @@ export const audit_logs = pgTable("audit_logs", {
   index("audit_logs_user_id_idx").on(table.user_id),
   index("audit_logs_created_at_idx").on(table.created_at),
 ]);
+
+/** An admin's approval of a count mismatch; it covers exactly these counts. */
+export type LoadOverride = { by: string; reason: string; at: string; counts: Record<string, number> };
+
+// Zero-trust load check per order: staff gate-out count and driver delivery count, by product.
+export const load_checks = pgTable("load_checks", {
+  order_id: text("order_id")
+    .primaryKey()
+    .references(() => bookings.id, { onDelete: "cascade" }),
+  gate_out: jsonb("gate_out").$type<Record<string, number>>(),
+  gate_out_by: text("gate_out_by").references(() => users.id),
+  gate_out_at: timestamp("gate_out_at"),
+  gate_out_override: jsonb("gate_out_override").$type<LoadOverride>(),
+  delivered: jsonb("delivered").$type<Record<string, number>>(),
+  delivered_by: text("delivered_by").references(() => users.id),
+  delivered_at: timestamp("delivered_at"),
+  delivery_override: jsonb("delivery_override").$type<LoadOverride>(),
+  updated_at: timestamp("updated_at").defaultNow().notNull(),
+});
 
 // Expenses table — staff submit, admin approves or rejects, accounting marks paid
 export const expenses = pgTable("expenses", {
