@@ -20,6 +20,7 @@ import { Delivery, DeliveryItem, Truck, Invoice, Customer, Driver, Agent, Pallet
 import { TruckLoad, TruckLoadStop } from "@/components/delivery/TruckLoad";
 import { TruckSpecFields, TruckSpecForm, emptyTruckSpecForm, truckSpecFormFrom, truckSpecPayload } from "@/components/delivery/TruckSpecFields";
 import { TruckCapacityPanel, truckCapacityStatus } from "@/components/delivery/TruckCapacityPanel";
+import { TruckFleetSummary, TruckUtilizationBadge } from "@/components/delivery/TruckFleetSummary";
 
 // ─── Extended types ────────────────────────────────────────────────────────────
 
@@ -156,6 +157,18 @@ export function DeliveryDispatch() {
 
   // Mobile: track which "panel" is visible — "trucks" | "detail"
   const [mobileView, setMobileView] = useState<"trucks" | "detail">("trucks");
+  const [truckSearch, setTruckSearch] = useState("");
+  const visibleTrucks = trucks.filter((truck) => {
+    const query = truckSearch.trim().toLowerCase();
+    return !query || truck.license_plate.toLowerCase().includes(query) || truck.district.toLowerCase().includes(query);
+  });
+  const todayScheduleDate = localScheduleDate(new Date());
+  const upcomingRunCount = (truckId: string) =>
+    deliveries.filter((d) =>
+      d.truck_id === truckId &&
+      d.status !== "completed" &&
+      (d.scheduled_date ?? localScheduleDate(new Date(d.created_at))) >= todayScheduleDate
+    ).length;
 
   // ── Fetch ──────────────────────────────────────────────────────────────────
   const fetchAll = useCallback(async () => {
@@ -260,6 +273,7 @@ export function DeliveryDispatch() {
         runLabel: `${formatRunDate(delivery)} · ${formatRunTime(delivery.scheduled_time)}`,
         pallets: item.invoice ? pallets.filter((pallet) => pallet.order_id === item.invoice!.booking_id) : [],
       })));
+  const truckLoadPalletCount = truckLoadStops.reduce((sum, stop) => sum + stop.pallets.length, 0);
 
   const handleConfirm = (delivery: DeliveryExt, item: DeliveryItemExt) => {
     setPaymentItem({ delivery, item });
@@ -421,7 +435,8 @@ export function DeliveryDispatch() {
             <p className="font-rajdhani font-bold text-foreground text-lg mt-0.5">{selectedTruck!.license_plate}</p>
             <p className="text-xs text-muted-foreground">{selectedTruck!.district}</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <TruckUtilizationBadge truck={selectedTruck!} palletCount={truckLoadPalletCount} avgPalletWeightKg={fleetSettings.avg_pallet_weight_kg} />
             <span className={`px-2 py-0.5 rounded text-xs font-semibold ${statusBadgeClass(selectedTruck!.status)}`}>
               {truckStatusLabel(selectedTruck!.status)}
             </span>
@@ -432,6 +447,12 @@ export function DeliveryDispatch() {
             )}
           </div>
         </div>
+
+        <TruckFleetSummary
+          truck={selectedTruck!}
+          palletCount={truckLoadPalletCount}
+          avgPalletWeightKg={fleetSettings.avg_pallet_weight_kg}
+        />
 
         {/* Driver — assigned to the truck for this run */}
         <div className="border-t border-border pt-3">
@@ -781,11 +802,14 @@ export function DeliveryDispatch() {
         {mobileView === "trucks" ? (
           <div className="space-y-3">
             <p className="text-xs font-semibold text-muted-foreground">Trucks</p>
+            <Input value={truckSearch} onChange={(e) => setTruckSearch(e.target.value)} placeholder="Search plate or district" className="h-9 text-sm" />
             {trucks.length === 0 ? (
               <p className="text-sm text-muted-foreground">No trucks registered yet.</p>
+            ) : visibleTrucks.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No trucks match "{truckSearch}".</p>
             ) : (
-              trucks.map((truck) => {
-                const td = deliveries.filter((d) => d.truck_id === truck.id);
+              visibleTrucks.map((truck) => {
+                const upcoming = upcomingRunCount(truck.id);
                 return (
                   <div
                     key={truck.id}
@@ -799,7 +823,7 @@ export function DeliveryDispatch() {
                       <div>
                         <p className="font-rajdhani font-bold text-foreground">{truck.license_plate}</p>
                         <p className="text-xs text-muted-foreground">{truck.district}</p>
-                        <p className="text-xs text-muted-foreground mt-0.5">{td.length} scheduled run{td.length === 1 ? "" : "s"}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">{upcoming} upcoming run{upcoming === 1 ? "" : "s"}</p>
                       </div>
                     </div>
                     <div className="flex flex-col items-end gap-1">
@@ -823,11 +847,14 @@ export function DeliveryDispatch() {
         {/* Truck list */}
         <div className="w-64 lg:w-72 flex-shrink-0 overflow-y-auto space-y-3 pr-1">
           <p className="text-xs font-semibold text-muted-foreground">Trucks</p>
+          <Input value={truckSearch} onChange={(e) => setTruckSearch(e.target.value)} placeholder="Search plate or district" className="h-9 text-sm" />
           {trucks.length === 0 ? (
             <p className="text-xs text-muted-foreground">No trucks registered yet.</p>
+          ) : visibleTrucks.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No trucks match "{truckSearch}".</p>
           ) : (
-            trucks.map((truck) => {
-              const td = deliveries.filter((d) => d.truck_id === truck.id);
+            visibleTrucks.map((truck) => {
+              const upcoming = upcomingRunCount(truck.id);
               const isSelected = selectedTruck?.id === truck.id;
               return (
                 <div
@@ -847,7 +874,7 @@ export function DeliveryDispatch() {
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground mt-2">
-                    {td.length} scheduled run{td.length === 1 ? "" : "s"}
+                    {upcoming} upcoming run{upcoming === 1 ? "" : "s"}
                   </p>
                 </div>
               );

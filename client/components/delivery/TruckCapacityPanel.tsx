@@ -13,6 +13,15 @@ export function truckCapacityStatus(truck: Truck, palletCount: number, totalKg: 
   return { overPallets, overWeight, over: overPallets || overWeight };
 }
 
+export function truckUtilizationPercent(truck: Truck, palletCount: number, totalKg: number): number | null {
+  const ratios = [
+    truck.max_pallet_slots ? palletCount / truck.max_pallet_slots : null,
+    truck.max_payload_kg ? totalKg / truck.max_payload_kg : null,
+  ].filter((ratio): ratio is number => ratio !== null);
+  if (ratios.length === 0) return null;
+  return Math.round(Math.max(...ratios) * 100);
+}
+
 function UtilizationBar({ label, used, max, unit, over }: {
   label: string; used: number; max: number | null | undefined; unit: string; over: boolean;
 }) {
