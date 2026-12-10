@@ -26,6 +26,7 @@ export function TruckFleetSummary({ truck, palletCount, avgPalletWeightKg }: {
   truck: Truck; palletCount: number; avgPalletWeightKg: number;
 }) {
   const totalKg = palletCount * avgPalletWeightKg;
+  const hasMissingSpecs = !truck.truck_type || !truck.wheels || !truck.max_pallet_slots || !truck.max_payload_kg;
   const specs = [
     { label: "Body size", value: truck.truck_type ?? "—" },
     { label: "Wheels", value: truck.wheels ? `${truck.wheels}-Wheeler` : "—" },
@@ -44,6 +45,9 @@ export function TruckFleetSummary({ truck, palletCount, avgPalletWeightKg }: {
           </div>
         ))}
       </dl>
+      {hasMissingSpecs && (
+        <p className="mt-2 text-xs text-muted-foreground">Add body size, wheels, pallet slots and max payload with Edit to see utilization.</p>
+      )}
     </div>
   );
 }

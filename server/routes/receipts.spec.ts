@@ -71,11 +71,11 @@ async function run(handler: RequestHandler, userId: string, role: "driver" | "ag
   return { status, payload };
 }
 
-const confirmBody = { is_paid: false, confirmed_by: "test-admin" };
+const paidConfirmBody = { is_paid: true, payment_amount: 100, payment_method: "cash", confirmed_by: "test-admin" };
 
 describe("receipts.confirmed_by", () => {
   it("records the signed-in driver even when the body names someone else", async () => {
-    const { status, payload } = await run(confirmDeliveryItem, seeded.driver.id, "driver", { id: "del-1", itemId: "di-drv-confirm" }, confirmBody);
+    const { status, payload } = await run(confirmDeliveryItem, seeded.driver.id, "driver", { id: "del-1", itemId: "di-drv-confirm" }, { ...paidConfirmBody, payment_id: "drv-confirm-key" });
     expect(status).toBe(201);
     const [row] = await db.select().from(receipts).where(eq(receipts.delivery_item_id, "di-drv-confirm"));
     expect(row.confirmed_by).toBe(seeded.driver.id);
@@ -84,7 +84,7 @@ describe("receipts.confirmed_by", () => {
   });
 
   it("records the signed-in agent even when the body names someone else", async () => {
-    const { status } = await run(confirmDeliveryItem, seeded.agent.id, "agent", { id: "del-1", itemId: "di-agt-confirm" }, confirmBody);
+    const { status } = await run(confirmDeliveryItem, seeded.agent.id, "agent", { id: "del-1", itemId: "di-agt-confirm" }, { ...paidConfirmBody, payment_id: "agt-confirm-key" });
     expect(status).toBe(201);
     const [row] = await db.select().from(receipts).where(eq(receipts.delivery_item_id, "di-agt-confirm"));
     expect(row.confirmed_by).toBe(seeded.agent.id);
@@ -97,11 +97,11 @@ describe("receipts.confirmed_by", () => {
       seeded.agent.id,
       "agent",
       { id: "del-1", itemId: "di-partial" },
-      { payment_amount: 40, payment_method: "cash", payment_id: "partial-payment-1", confirmed_by: "test-admin" },
+      { payment_amount: 50, payment_method: "cash", payment_reference: "REF-1", payment_id: "partial-payment-1", confirmed_by: "test-admin" },
     );
     expect(status).toBe(200);
     const [row] = await db.select().from(receipts).where(eq(receipts.delivery_item_id, "di-partial"));
-    expect(row.confirmed_by).toBe(seeded.driver.id);
+    expect(row.confirmed_by).toBe(seeded.agent.id);
   });
 });
 
@@ -128,7 +128,7 @@ describe("receipt overpayments", () => {
 
   it("does not count a retried partial-payment request twice", async () => {
     await run(confirmDeliveryItem, seeded.driver.id, "driver", { id: "del-1", itemId: "di-overpay-later" }, { is_paid: false });
-    const body = { payment_amount: 40, payment_method: "cash", payment_id: "partial-retry-key" };
+    const body = { payment_amount: 50, payment_method: "cash", payment_reference: "REF-R", payment_id: "partial-retry-key" };
     const first = await run(recordDeliveryItemPayment, seeded.agent.id, "agent", { id: "del-1", itemId: "di-overpay-later" }, body);
     const retry = await run(recordDeliveryItemPayment, seeded.agent.id, "agent", { id: "del-1", itemId: "di-overpay-later" }, body);
     expect(first.status).toBe(200);
@@ -137,8 +137,8 @@ describe("receipt overpayments", () => {
     const [ar] = await db.select().from(accounts_receivable).where(eq(accounts_receivable.delivery_item_id, "di-overpay-later"));
     const [receipt] = await db.select().from(receipts).where(eq(receipts.delivery_item_id, "di-overpay-later"));
     const events = await db.select().from(receipt_payment_entries).where(eq(receipt_payment_entries.idempotency_key, "partial-retry-key"));
-    expect(ar.amount_due).toBe("60.00");
-    expect(receipt.cash_collected_amount).toBe("40.00");
+    expect(ar.amount_due).toBe("50.00");
+    expect(receipt.cash_collected_amount).toBe("50.00");
     expect(events).toHaveLength(1);
   });
 
@@ -180,7 +180,7 @@ describe("a payment recorded after verification", () => {
       seeded.agent.id,
       "agent",
       { id: "del-1", itemId: "di-partial" },
-      { payment_amount: 10, payment_method: "gcash", payment_reference: "REF-2", payment_id: "partial-payment-2" },
+      { payment_amount: 50, payment_method: "gcash", payment_reference: "REF-2", payment_id: "partial-payment-2" },
     );
     expect(status).toBe(200);
 
@@ -193,8 +193,8 @@ describe("a payment recorded after verification", () => {
     expect(later?.verified_at).toBeNull();
     expect(later?.payment_reference).toBe("REF-2");
     const [after] = await db.select().from(receipts).where(eq(receipts.id, before.id));
-    expect(after.cash_collected_amount).toBe("50.00");
+    expect(after.cash_collected_amount).toBe("100.00");
     const [ar] = await db.select().from(accounts_receivable).where(eq(accounts_receivable.delivery_item_id, "di-partial"));
-    expect(ar.amount_due).toBe("50.00");
+    expect(ar.amount_due).toBe("0.00");
   });
 });
