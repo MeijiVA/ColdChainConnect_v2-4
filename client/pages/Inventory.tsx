@@ -5,8 +5,9 @@ import { StatCard } from "@/components/shared/StatCard";
 import { Package, TriangleAlert, Hash, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { confirmAction } from "@/lib/confirm";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useInventoryContext } from "../context/InventoryContext";
+import { useHighlightedRow } from "@/hooks/useHighlightedRow";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Archive, ArchiveRestore, ArrowLeft, Plus, Trash2 } from "lucide-react";
 import { ExcelActionsDropdown } from "@/components/ExcelActionsDropdown";
@@ -246,22 +247,14 @@ export function Inventory() {
   const paginatedBatchProducts = sortedBatchProducts.slice(startIndex, startIndex + itemsPerPage);
 
   const highlightedProductId = searchParams.get("highlight");
-  const handledHighlightRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!highlightedProductId || handledHighlightRef.current === highlightedProductId) return;
-    const index = sortedBatchProducts.findIndex((product) => product.id === highlightedProductId);
-    if (index === -1) return;
-    handledHighlightRef.current = highlightedProductId;
-    setCurrentPage(Math.floor(index / itemsPerPage) + 1);
-  }, [highlightedProductId, sortedBatchProducts]);
-
-  const isHighlightOnPage = paginatedBatchProducts.some((product) => product.id === highlightedProductId);
-
-  useEffect(() => {
-    if (!highlightedProductId || !isHighlightOnPage) return;
-    document.getElementById(`inventory-product-${highlightedProductId}`)?.scrollIntoView({ block: "center" });
-  }, [highlightedProductId, isHighlightOnPage, currentPage]);
+  useHighlightedRow({
+    highlightId: highlightedProductId,
+    filteredIds: sortedBatchProducts.map((product) => product.id),
+    pageIds: paginatedBatchProducts.map((product) => product.id),
+    pageSize: itemsPerPage,
+    onPageChange: setCurrentPage,
+    domPrefix: "inventory-product-",
+  });
 
   const toggleProductSelection = (id: string, checked: boolean) =>
     setSelectedProductIds((current) => checked ? [...current, id] : current.filter((selectedId) => selectedId !== id));

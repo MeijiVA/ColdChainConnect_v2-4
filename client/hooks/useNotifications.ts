@@ -111,7 +111,7 @@ export function useNotifications() {
             message: `${overdue.customerName} · ${overdue.count} unpaid ${overdue.count === 1 ? "balance" : "balances"} totalling ₱${overdue.total.toFixed(2)}, oldest ${overdue.oldestDaysOverdue} day${overdue.oldestDaysOverdue === 1 ? "" : "s"} overdue.`,
             timestamp: overdue.since,
             icon: "💸",
-            href: "/booking-dispatch/accounts",
+            href: `/booking-dispatch/accounts?highlight=${encodeURIComponent(overdue.oldestRecordId)}`,
           });
         }
 
@@ -123,7 +123,7 @@ export function useNotifications() {
             message: `${booking.customer?.store_name ?? "Customer order"} · ${booking.booking_items?.length ?? 0} product lines`,
             timestamp: booking.created_at,
             icon: "🧾",
-            href: "/booking-dispatch/order-summary",
+            href: `/booking-dispatch/order-summary?highlight=${encodeURIComponent(booking.id)}`,
           });
         }
 
@@ -152,7 +152,7 @@ export function useNotifications() {
               message: `${delivery.truck?.license_plate ?? "Truck not assigned"} · ${delivery.truck?.district ?? "District not assigned"} · ${formatRunSchedule(delivery)} · ${remaining} stop${remaining === 1 ? "" : "s"} remain${remaining === 1 ? "s" : ""}`,
               timestamp: delivery.updated_at,
               icon: "🚚",
-              href: "/booking-dispatch/delivery",
+              href: `/booking-dispatch/delivery?highlight=${encodeURIComponent(delivery.id)}`,
             });
           }
         }
