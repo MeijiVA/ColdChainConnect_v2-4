@@ -4,15 +4,53 @@ An operations dashboard for a cold-chain distribution business. It covers bookin
 
 ## Features
 
-- **Dashboard** (`/`): quick actions (new booking, receive stock, reports), KPI cards (pending orders, active deliveries, low-stock products, receivables), a "Needs attention" panel and a sales forecast widget.
-- **Information management**: products, customers, inventory and batches.
-- **Booking & dispatch**: order fulfillment, deliveries, delivery history and agent returns.
-- **Accounting**: invoices, receipts, payment verification, expenses, cash remittances and accounts receivable.
-- **Reports**: sales and operational reports with Excel/PDF export.
-- **Manage accounts**: staff, agents and drivers, with per-module permissions for staff.
-- **Audit log**: a record of changes across the system.
-- **Driver schedule & maintenance**: a mobile-friendly view for drivers.
-- **Sales forecast assistant**: a chat assistant powered by Gemini.
+### Dashboard (`/`)
+
+- Quick actions for new booking, receiving stock and reports
+- KPI cards for pending orders, active deliveries, low-stock products and receivables
+- "Needs attention" panel
+- Sales forecast widget
+
+### Product & Customer Management
+
+- **Products**: product catalog, including pricing
+- **Inventory**: stock levels and batches
+- **Customers**: customer records
+
+### Order Fulfillment
+
+- **Orders**: booking summaries and order details
+- **Pallet Preparation**: preparing orders, including pallet creation
+- **Pallet Tracking**: tracking pallets through inventory
+- **Receipts**: invoicing and receipts
+
+### Delivery & Customer Operations
+
+- **Truck Dispatch**: assigning deliveries to trucks and drivers
+- **Accounts Receivable**: outstanding customer balances
+- **Delivery History**: past deliveries
+- **Returns**: agent returns
+
+### Accounting
+
+- **End-of-Day**: payment verification and receipts
+- **Expenses**: expense logging
+
+### Manage Accounts (admin only)
+
+- Agents, Drivers, Admins and Staff. Staff access is limited to the modules assigned to them.
+
+### Reports and Administration
+
+- **Reports** (`/reports`): business and audit reports
+- **Administration** (`/audit`): audit log of changes across the system
+
+### Other screens
+
+- **Search results** (`/search`)
+- **Driver schedule and maintenance requests**: drivers see their own schedule and can file maintenance requests
+- **Agent screens**: booking and dispatch, pallet tracking, barcode scanning and personal reports
+- **Sales forecast chat assistant**, powered by Gemini
 
 ## Roles
 
