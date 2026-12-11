@@ -46,20 +46,20 @@ describe("summarizeOverdue", () => {
 
   it("groups overdue balances per customer, worst first", () => {
     const result = summarizeOverdue([
-      { customer_id: "c1", status: "outstanding", amount_due: "100.00", created_at: "2026-11-20T08:00:00" },
-      { customer_id: "c1", status: "outstanding", amount_due: "50.00", created_at: "2026-11-25T08:00:00" },
-      { customer_id: "c2", status: "outstanding", amount_due: "70.00", created_at: "2026-10-01T08:00:00" },
+      { id: "ar-1", customer_id: "c1", status: "outstanding", amount_due: "100.00", created_at: "2026-11-20T08:00:00" },
+      { id: "ar-2", customer_id: "c1", status: "outstanding", amount_due: "50.00", created_at: "2026-11-25T08:00:00" },
+      { id: "ar-3", customer_id: "c2", status: "outstanding", amount_due: "70.00", created_at: "2026-10-01T08:00:00" },
     ], customers, now);
 
     expect(result.map((row) => row.customerName)).toEqual(["Beta Store", "Alpha Mart"]);
-    expect(result[1]).toMatchObject({ count: 2, total: 150 });
+    expect(result[1]).toMatchObject({ count: 2, total: 150, oldestRecordId: "ar-1" });
   });
 
   it("ignores paid, credit and not-yet-due records", () => {
     const result = summarizeOverdue([
-      { customer_id: "c1", status: "paid", amount_due: "100.00", created_at: "2026-10-01T08:00:00" },
-      { customer_id: "c1", status: "outstanding", amount_due: "-20.00", created_at: "2026-10-01T08:00:00" },
-      { customer_id: "c1", status: "outstanding", amount_due: "30.00", created_at: "2026-12-15T08:00:00" },
+      { id: "ar-1", customer_id: "c1", status: "paid", amount_due: "100.00", created_at: "2026-10-01T08:00:00" },
+      { id: "ar-2", customer_id: "c1", status: "outstanding", amount_due: "-20.00", created_at: "2026-10-01T08:00:00" },
+      { id: "ar-3", customer_id: "c1", status: "outstanding", amount_due: "30.00", created_at: "2026-12-15T08:00:00" },
     ], customers, now);
     expect(result).toEqual([]);
   });

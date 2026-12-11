@@ -24,7 +24,9 @@ import { dueInfo, isReceivableCollectable } from "@/lib/receivables";
 import { TableBulkAction, TableToolbar } from "@/components/TableToolbar";
 import { NativeSelect } from "@/components/ui/native-select";
 import { newestFirst } from "@/components/SortableHeader";
-import { TablePagination, paginate } from "@/components/TablePagination";
+import { TABLE_PAGE_SIZE, TablePagination, paginate } from "@/components/TablePagination";
+import { useHighlightedRow } from "@/hooks/useHighlightedRow";
+import { useSearchParams } from "react-router-dom";
 import { AccountsReceivable as ARType, Customer } from "@shared/api";
 import { useAuth } from "../../hooks/useAuth";
 import { useCan } from "@/hooks/useCan";
@@ -40,6 +42,7 @@ const TABS: { key: Tab; label: string }[] = [
 
 export function AccountsReceivable() {
   const isNewRow = useNewRows("accounts");
+  const [searchParams] = useSearchParams();
   const [arRecords, setARRecords] = useState<ARType[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -233,6 +236,15 @@ export function AccountsReceivable() {
 
   const { currentPage, totalPages, pageItems: paginated } = paginate(filtered, page);
   const pageIds = paginated.map((ar) => ar.id);
+  const highlightedRecordId = searchParams.get("highlight");
+  useHighlightedRow({
+    highlightId: highlightedRecordId,
+    filteredIds: filtered.map((ar) => ar.id),
+    pageIds,
+    pageSize: TABLE_PAGE_SIZE,
+    onPageChange: setPage,
+    domPrefix: "receivable-",
+  });
   const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
   const selectedRecords = arRecords.filter((ar) => selectedIds.includes(ar.id));
   const toggleRecordSelection = (id: string, checked: boolean) =>
@@ -362,7 +374,11 @@ export function AccountsReceivable() {
                 const amountNum = parseFloat(ar.amount_due);
                 const isCredit = amountNum < 0;
                 return (
-                  <TableRow key={ar.id} className={isNewRow(ar.created_at) ? "row-new" : undefined}>
+                  <TableRow
+                    key={ar.id}
+                    id={`receivable-${ar.id}`}
+                    className={`${isNewRow(ar.created_at) ? "row-new" : ""} ${ar.id === highlightedRecordId ? "ring-2 ring-inset ring-accent-2" : ""}`}
+                  >
                     {canUpdateReceivable && (
                       <TableCell className="w-10 px-3">
                         <input aria-label={`Select AR ${ar.id.slice(0, 8)}`} type="checkbox" checked={selectedIds.includes(ar.id)} onChange={(event) => toggleRecordSelection(ar.id, event.target.checked)} />

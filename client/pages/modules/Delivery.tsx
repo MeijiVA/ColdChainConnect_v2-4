@@ -7,7 +7,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { toast } from "sonner";
 import { confirmAction } from "@/lib/confirm";
 import React, { useState, useEffect, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { useCan } from "@/hooks/useCan";
 import { Table } from "@/components/ui/table";
@@ -229,6 +229,13 @@ export function DeliveryDispatch() {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
   useAutoRefresh(fetchAll, { enabled: Boolean(token) });
+
+  const [searchParams] = useSearchParams();
+  const highlightedRunId = searchParams.get("highlight");
+  useEffect(() => {
+    if (!highlightedRunId || loading) return;
+    document.getElementById(`delivery-run-${highlightedRunId}`)?.scrollIntoView({ block: "center" });
+  }, [highlightedRunId, loading]);
 
   const truckDeliveries = selectedTruck
     ? deliveries.filter((d) => d.truck_id === selectedTruck.id)
@@ -555,9 +562,10 @@ export function DeliveryDispatch() {
               {dayDeliveries.map((delivery) => (
                 <div
                   key={delivery.id}
+                  id={`delivery-run-${delivery.id}`}
                   className={`bg-card rounded-xl border-2 overflow-hidden transition ${
                     selectedDelivery?.id === delivery.id ? "border-accent-2" : "border-border"
-                  }`}
+                  } ${delivery.id === highlightedRunId ? "ring-2 ring-inset ring-accent-2" : ""}`}
                 >
             {/* Delivery header */}
             <div

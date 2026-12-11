@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { confirmAction } from "@/lib/confirm";
 import { useState, useEffect } from "react";
 import { useInventoryContext } from "../context/InventoryContext";
+import { useHighlightedRow } from "@/hooks/useHighlightedRow";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Archive, ArchiveRestore, ArrowLeft, Plus, Trash2 } from "lucide-react";
 import { ExcelActionsDropdown } from "@/components/ExcelActionsDropdown";
@@ -244,6 +245,16 @@ export function Inventory() {
   const totalPages = Math.ceil(sortedBatchProducts.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedBatchProducts = sortedBatchProducts.slice(startIndex, startIndex + itemsPerPage);
+
+  const highlightedProductId = searchParams.get("highlight");
+  useHighlightedRow({
+    highlightId: highlightedProductId,
+    filteredIds: sortedBatchProducts.map((product) => product.id),
+    pageIds: paginatedBatchProducts.map((product) => product.id),
+    pageSize: itemsPerPage,
+    onPageChange: setCurrentPage,
+    domPrefix: "inventory-product-",
+  });
 
   const toggleProductSelection = (id: string, checked: boolean) =>
     setSelectedProductIds((current) => checked ? [...current, id] : current.filter((selectedId) => selectedId !== id));
@@ -508,8 +519,13 @@ export function Inventory() {
                   const uniqueKey = product.itemId ? `${product.id}-${product.itemId}` : product.id;
                   const highlightColor = getRowHighlightColor(product.batchQuantity, product.reorderPoint, product.batchExpiryDate);
                   const expiryStatus = selectedBatchId !== "batch-all" && product.batchExpiryDate ? getExpiryStatus(product.batchExpiryDate) : null;
+                  const isHighlighted = product.id === highlightedProductId;
                   return (
-                    <tr key={uniqueKey} className={`border-b border-border transition-colors ${highlightColor.bg} ${highlightColor.hover}`}>
+                    <tr
+                      key={uniqueKey}
+                      id={`inventory-product-${product.id}`}
+                      className={`border-b border-border transition-colors ${highlightColor.bg} ${highlightColor.hover} ${isHighlighted ? "ring-2 ring-inset ring-accent-2" : ""}`}
+                    >
                       <td className="px-3 py-3"><input aria-label={`Select ${product.description}`} type="checkbox" checked={selectedProductIds.includes(product.id)} onChange={(event) => toggleProductSelection(product.id, event.target.checked)} /></td>
                       {/* Name */}
                       <td className="px-3 py-3 text-foreground font-semibold max-w-[200px] truncate">

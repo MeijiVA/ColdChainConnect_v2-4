@@ -8,6 +8,7 @@ import { hashPassword } from "../auth";
 import { modulePermissionKeys } from "../../shared/api";
 import type { CreateAccountRequest, CreateAccountResponse, ModulePermission } from "../../shared/api";
 import type { AuthRequest } from "../middleware/auth";
+import { logAction } from "../middleware/audit-logger";
 
 const ROLES: CreateAccountRequest["role"][] = ["admin", "agent", "staff"];
 
@@ -24,13 +25,14 @@ export const handleListManagedAccounts: RequestHandler = async (req: AuthRequest
   res.json(accounts);
 };
 
-export const handleUpdateMfaRequirement: RequestHandler = async (req, res) => {
+export const handleUpdateMfaRequirement: RequestHandler = async (req: AuthRequest, res) => {
   const { userId } = req.params;
   const required = (req.body as { mfa_required?: unknown }).mfa_required;
   if (typeof required !== "boolean") return res.status(400).json({ error: "mfa_required must be a boolean" });
 
   const [updated] = await db.update(users).set({ mfa_required: required }).where(eq(users.id, userId)).returning({ id: users.id, mfa_required: users.mfa_required });
   if (!updated) return res.status(404).json({ error: "Account not found" });
+  await logAction(req.user!.userId, "update", "user_account", userId, { mfa_required: !required }, { mfa_required: required });
   res.json(updated);
 };
 
@@ -46,23 +48,26 @@ export const handleUpdateArchiveStatus: RequestHandler = async (req: AuthRequest
     .where(and(eq(users.id, userId), inArray(users.role, ["admin", "staff"])))
     .returning({ id: users.id, is_archived: users.is_archived });
   if (!updated) return res.status(404).json({ error: "Account not found" });
+  await logAction(req.user!.userId, archived ? "archive" : "restore", "user_account", userId, undefined, { is_archived: archived });
   res.json(updated);
 };
 
-export const handleUpdateStaffPermissions: RequestHandler = async (req, res) => {
+export const handleUpdateStaffPermissions: RequestHandler = async (req: AuthRequest, res) => {
   const { userId } = req.params;
   const permissions = (req.body as { module_permissions?: unknown }).module_permissions;
   if (!Array.isArray(permissions) || !permissions.every((key) => typeof key === "string" && modulePermissionKeys.includes(key as (typeof modulePermissionKeys)[number]))) {
     return res.status(400).json({ error: "Invalid module permissions" });
   }
 
-  const [staff] = await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  const [staff] = await db.select({ id: users.id, role: users.role, module_permissions: users.module_permissions }).from(users).where(eq(users.id, userId)).limit(1);
   if (staff?.role !== "staff") return res.status(404).json({ error: "Staff account not found" });
-  const [updated] = await db.update(users).set({ module_permissions: [...new Set(permissions)] }).where(eq(users.id, userId)).returning({ id: users.id, module_permissions: users.module_permissions });
+  const nextPermissions = [...new Set(permissions)] as ModulePermission[];
+  const [updated] = await db.update(users).set({ module_permissions: nextPermissions }).where(eq(users.id, userId)).returning({ id: users.id, module_permissions: users.module_permissions });
+  await logAction(req.user!.userId, "update", "staff_module_access", userId, { module_permissions: staff.module_permissions }, { module_permissions: nextPermissions });
   res.json(updated);
 };
 
-export const handleCreateAccount: RequestHandler = async (req, res) => {
+export const handleCreateAccount: RequestHandler = async (req: AuthRequest, res) => {
   const body = req.body as Partial<CreateAccountRequest>;
   const username = typeof body.username === "string" ? body.username.trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
@@ -102,6 +107,7 @@ export const handleCreateAccount: RequestHandler = async (req, res) => {
       role,
       module_permissions: staffPermissions,
     });
+    await logAction(req.user!.userId, "create", "user_account", id, undefined, { username, role, module_permissions: staffPermissions });
 
     const created: CreateAccountResponse = { id, username, role };
     res.status(201).json(created);

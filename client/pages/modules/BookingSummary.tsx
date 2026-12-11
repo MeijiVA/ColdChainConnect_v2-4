@@ -17,7 +17,8 @@ import {
 import { Plus, Calendar, CheckCircle, XCircle } from "lucide-react";
 import { TableBulkAction, TableFilterSelect, TableToolbar } from "@/components/TableToolbar";
 import { newestFirst } from "@/components/SortableHeader";
-import { TablePagination, paginate } from "@/components/TablePagination";
+import { TABLE_PAGE_SIZE, TablePagination, paginate } from "@/components/TablePagination";
+import { useHighlightedRow, type HighlightedRowOptions } from "@/hooks/useHighlightedRow";
 import { Agent, Booking, Truck, Customer, Product } from "@shared/api";
 import { useAuth } from "../../hooks/useAuth";
 import { useCan } from "@/hooks/useCan";
@@ -26,6 +27,11 @@ import { AddOrderModal } from "./AddOrderModal";
 import { BookingDetailPage } from "./BookingDetailPage";
 import { AgentOrderScreen } from "./AgentOrderScreen";
 import { describeCreditBlock, isCreditBlock, promptCreditOverride } from "@/lib/creditOverride";
+
+function HighlightSync(options: HighlightedRowOptions) {
+  useHighlightedRow(options);
+  return null;
+}
 
 export function BookingSummary() {
   const isNewRow = useNewRows("orders");
@@ -537,6 +543,7 @@ export function BookingSummary() {
 
   const { currentPage, totalPages, pageItems: paginated } = paginate(filtered, page);
   const pageIds = paginated.map((booking) => booking.id);
+  const highlightedBookingId = searchParams.get("highlight");
   const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedBookingIds.includes(id));
   const selectedBookings = bookings.filter((booking) => selectedBookingIds.includes(booking.id));
   const toggleBookingSelection = (id: string, checked: boolean) =>
@@ -549,6 +556,14 @@ export function BookingSummary() {
 
   return (
     <>
+    <HighlightSync
+      highlightId={highlightedBookingId}
+      filteredIds={filtered.map((booking) => booking.id)}
+      pageIds={pageIds}
+      pageSize={TABLE_PAGE_SIZE}
+      onPageChange={setPage}
+      domPrefix="order-"
+    />
     <div className="flex-1 flex flex-col p-6 gap-6">
       {/* Header */}
       <div className="page-header">
@@ -662,7 +677,11 @@ export function BookingSummary() {
                 const customer = booking.customer;
                 const creator = (booking as any).creator;
                 return (
-                  <TableRow key={booking.id} className={isNewRow(booking.created_at) ? "row-new" : undefined}>
+                  <TableRow
+                    key={booking.id}
+                    id={`order-${booking.id}`}
+                    className={`${isNewRow(booking.created_at) ? "row-new" : ""} ${booking.id === highlightedBookingId ? "ring-2 ring-inset ring-accent-2" : ""}`}
+                  >
                     {canApprove && (
                       <TableCell className="w-10 px-3">
                         <input aria-label={`Select order ${booking.id.slice(0, 8)}`} type="checkbox" checked={selectedBookingIds.includes(booking.id)} onChange={(event) => toggleBookingSelection(booking.id, event.target.checked)} />

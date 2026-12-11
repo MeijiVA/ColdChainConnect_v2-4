@@ -32,11 +32,13 @@ export interface OverdueSummary {
   count: number;
   total: number;
   oldestDaysOverdue: number;
+  oldestRecordId: string;
   /** Creation time of the oldest overdue record, for notification ordering. */
   since: string;
 }
 
 interface ReceivableLike {
+  id: string;
   customer_id: string;
   status: string;
   amount_due: string;
@@ -69,6 +71,7 @@ export function summarizeOverdue(records: ReceivableLike[], customers: CustomerL
         count: 1,
         total: amount,
         oldestDaysOverdue: info.daysOverdue,
+        oldestRecordId: record.id,
         since: record.created_at,
       });
     } else {
@@ -76,6 +79,7 @@ export function summarizeOverdue(records: ReceivableLike[], customers: CustomerL
       existing.total += amount;
       if (info.daysOverdue > existing.oldestDaysOverdue) {
         existing.oldestDaysOverdue = info.daysOverdue;
+        existing.oldestRecordId = record.id;
         existing.since = record.created_at;
       }
     }
