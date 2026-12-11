@@ -137,7 +137,7 @@ export function useNotifications() {
               message: `${product.name}${product.sku ? ` (${product.sku})` : ""} has ${quantity} units; reorder point is ${product.reorder_point}.`,
               timestamp: product.updated_at,
               icon: "📦",
-              href: "/information-management/inventory",
+              href: `/information-management/inventory?highlight=${encodeURIComponent(product.id)}`,
             });
           }
         }

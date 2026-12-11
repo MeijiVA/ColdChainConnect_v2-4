@@ -5,7 +5,7 @@ import { StatCard } from "@/components/shared/StatCard";
 import { Package, TriangleAlert, Hash, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { confirmAction } from "@/lib/confirm";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useInventoryContext } from "../context/InventoryContext";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Archive, ArchiveRestore, ArrowLeft, Plus, Trash2 } from "lucide-react";
@@ -244,6 +244,24 @@ export function Inventory() {
   const totalPages = Math.ceil(sortedBatchProducts.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedBatchProducts = sortedBatchProducts.slice(startIndex, startIndex + itemsPerPage);
+
+  const highlightedProductId = searchParams.get("highlight");
+  const handledHighlightRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!highlightedProductId || handledHighlightRef.current === highlightedProductId) return;
+    const index = sortedBatchProducts.findIndex((product) => product.id === highlightedProductId);
+    if (index === -1) return;
+    handledHighlightRef.current = highlightedProductId;
+    setCurrentPage(Math.floor(index / itemsPerPage) + 1);
+  }, [highlightedProductId, sortedBatchProducts]);
+
+  const isHighlightOnPage = paginatedBatchProducts.some((product) => product.id === highlightedProductId);
+
+  useEffect(() => {
+    if (!highlightedProductId || !isHighlightOnPage) return;
+    document.getElementById(`inventory-product-${highlightedProductId}`)?.scrollIntoView({ block: "center" });
+  }, [highlightedProductId, isHighlightOnPage, currentPage]);
 
   const toggleProductSelection = (id: string, checked: boolean) =>
     setSelectedProductIds((current) => checked ? [...current, id] : current.filter((selectedId) => selectedId !== id));
@@ -508,8 +526,13 @@ export function Inventory() {
                   const uniqueKey = product.itemId ? `${product.id}-${product.itemId}` : product.id;
                   const highlightColor = getRowHighlightColor(product.batchQuantity, product.reorderPoint, product.batchExpiryDate);
                   const expiryStatus = selectedBatchId !== "batch-all" && product.batchExpiryDate ? getExpiryStatus(product.batchExpiryDate) : null;
+                  const isHighlighted = product.id === highlightedProductId;
                   return (
-                    <tr key={uniqueKey} className={`border-b border-border transition-colors ${highlightColor.bg} ${highlightColor.hover}`}>
+                    <tr
+                      key={uniqueKey}
+                      id={`inventory-product-${product.id}`}
+                      className={`border-b border-border transition-colors ${highlightColor.bg} ${highlightColor.hover} ${isHighlighted ? "ring-2 ring-inset ring-accent-2" : ""}`}
+                    >
                       <td className="px-3 py-3"><input aria-label={`Select ${product.description}`} type="checkbox" checked={selectedProductIds.includes(product.id)} onChange={(event) => toggleProductSelection(product.id, event.target.checked)} /></td>
                       {/* Name */}
                       <td className="px-3 py-3 text-foreground font-semibold max-w-[200px] truncate">
