@@ -28,7 +28,9 @@ export function LogReturnForm({
   const [saving, setSaving] = useState(false);
 
   const customerInvoices = customerId
-    ? invoices.filter((inv) => invoiceCustomerId(inv, customers) === customerId)
+    ? invoices.filter((inv) =>
+        invoiceCustomerId(inv, customers) === customerId &&
+        inv.delivered_at && Date.now() - new Date(inv.delivered_at).getTime() <= 3 * 24 * 60 * 60 * 1000)
     : [];
 
   const invoiceProducts = invoiceId
@@ -127,7 +129,7 @@ export function LogReturnForm({
             <SelectContent>
               {customerInvoices.map((invoice) => (
                 <SelectItem key={invoice.id} value={invoice.id}>
-                  {invoice.receipt_number || invoice.id.slice(0, 8).toUpperCase()}
+                  {invoice.booking_id.slice(0, 8).toUpperCase()} · Receipt {invoice.receipt_number || "—"}
                 </SelectItem>
               ))}
             </SelectContent>
