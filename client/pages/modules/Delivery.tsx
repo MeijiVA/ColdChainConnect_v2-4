@@ -288,7 +288,7 @@ export function DeliveryDispatch() {
         customerName: item.customer?.store_name ?? item.destination_customer_id.slice(0, 8),
         receipt: item.invoice?.receipt_number,
         runLabel: `${formatRunDate(delivery)} · ${formatRunTime(delivery.scheduled_time)}`,
-        pallets: item.invoice ? pallets.filter((pallet) => pallet.order_id === item.invoice!.booking_id) : [],
+        pallets: item.invoice ? pallets.filter((pallet) => pallet.order_id === item.invoice!.booking_id && pallet.status !== "shipped") : [],
       })));
   const truckLoadPalletCount = truckLoadStops.reduce((sum, stop) => sum + stop.pallets.length, 0);
 
