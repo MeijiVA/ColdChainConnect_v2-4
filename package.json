@@ -16,6 +16,8 @@
     "db:migrate": "drizzle-kit push",
     "db:migrate:order-reservations": "tsx server/apply-order-reservations-migration.ts",
     "db:migrate:delivery-route-order": "tsx server/apply-delivery-route-order-migration.ts",
+    "db:migrate:business-numbers": "tsx server/apply-business-numbers-migration.ts",
+    "db:migrate:pending": "npm run db:migrate:order-reservations && npm run db:migrate:delivery-route-order && npm run db:migrate:business-numbers",
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx server/seed.ts",
     "db:seed:history": "tsx server/seed-historical-data.ts",
