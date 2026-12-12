@@ -3,11 +3,6 @@ import { and, asc, eq, lt } from "drizzle-orm";
 import { db } from "../db";
 import { accounts_receivable, agents, bookings, invoices, invoice_credit_applications, invoice_items } from "../db/schema";
 
-function generateReceiptNumber(): string {
-  const num = Math.floor(Math.random() * 99999).toString().padStart(6, "0");
-  return `${num.slice(0, 3)} ${num.slice(3)}`;
-}
-
 export async function createInvoiceAfterPicking(bookingId: string) {
   return db.transaction(async (tx) => {
     await tx.select({ id: bookings.id }).from(bookings).where(eq(bookings.id, bookingId)).for("update");
@@ -108,7 +103,7 @@ export async function createInvoiceAfterPicking(bookingId: string) {
       agent_id: booking.created_by,
       status: remainingInvoiceCents === 0 ? "paid" : "issued",
       payment_status: creditAppliedCents === 0 ? "unpaid" : remainingInvoiceCents === 0 ? "paid" : "partial",
-      receipt_number: generateReceiptNumber(),
+      receipt_number: booking.receipt_number,
       customer_name: booking.customer?.store_name ?? "",
       customer_address: booking.customer?.location ?? "",
       customer_payment_type: booking.customer?.payment_type ?? "cod",

@@ -201,6 +201,7 @@ export const createBooking: RequestHandler = async (req: AuthRequest, res) => {
       await tx.insert(bookings).values({
         id: bookingId,
         order_number: await nextBusinessNumber(tx, "ORD"),
+        receipt_number: await nextBusinessNumber(tx, "RCP"),
         customer_id,
         created_by: orderCreatorId,
         status: "pending",

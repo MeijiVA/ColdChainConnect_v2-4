@@ -264,6 +264,7 @@ export const business_number_counters = pgTable("business_number_counters", {
 export const bookings = pgTable("bookings", {
   id: text("id").primaryKey(),
   order_number: text("order_number").unique(),
+  receipt_number: text("receipt_number").unique(),
   customer_id: text("customer_id")
     .notNull()
     .references(() => customers.id),
