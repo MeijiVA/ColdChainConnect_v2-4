@@ -23,7 +23,13 @@ async function replaceDiscounts(tx: Tx, customerId: string, discounts: CustomerD
   );
 }
 
-export const listCustomers: RequestHandler = async (_req, res) => {
+function visibleCustomer<T extends { discounts?: unknown }>(customer: T, req: AuthRequest): T {
+  if (req.user?.role === "admin") return customer;
+  const { discounts: _discounts, ...rest } = customer;
+  return rest as T;
+}
+
+export const listCustomers: RequestHandler = async (req: AuthRequest, res) => {
   try {
     // Use demo data if no database
     if (!process.env.DATABASE_URL) {
@@ -34,7 +40,7 @@ export const listCustomers: RequestHandler = async (_req, res) => {
       with: { discounts: true },
       orderBy: [desc(customers.created_at)],
     });
-    res.json(allCustomers);
+    res.json(allCustomers.map((customer) => visibleCustomer(customer, req)));
   } catch (error) {
     console.error("Error fetching customers:", error);
     res.status(500).json({ error: "Internal server error" });
@@ -117,7 +123,7 @@ export const createCustomer: RequestHandler = async (
       );
     }
 
-    res.status(201).json(newCustomer);
+    res.status(201).json(newCustomer && visibleCustomer(newCustomer, req));
   } catch (error) {
     console.error("Error creating customer:", error);
     res.status(500).json({ error: "Internal server error" });
@@ -189,7 +195,7 @@ export const updateCustomer: RequestHandler = async (
       );
     }
 
-    res.json(updated);
+    res.json(updated && visibleCustomer(updated, req));
   } catch (error) {
     console.error("Error updating customer:", error);
     res.status(500).json({ error: "Internal server error" });
