@@ -26,6 +26,8 @@ function authHeaders(token: string) {
   return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 }
 
+const RETURNS_WINDOW_DAYS = 3;
+
 function returnStatusTone(status: string): StatusTone {
   if (status === "accepted") return "success";
   if (status === "rejected") return "danger";
@@ -316,8 +318,10 @@ function ReturnsView() {
     );
   }
 
+  const returnsWindowCutoffMs = Date.now() - RETURNS_WINDOW_DAYS * 24 * 60 * 60 * 1000;
   const filtered = newestFirst(returns.filter((ret) => {
     const invoice = invoices.find((entry) => entry.id === ret.invoice_id);
+    if (invoice?.created_at && new Date(invoice.created_at).getTime() < returnsWindowCutoffMs) return false;
     const customer = customers.find((entry) => entry.id === ret.customer_id);
     const query = searchTerm.trim().toLowerCase();
     const matchesSearch = !query || [ret.id, invoice?.receipt_number, ret.customer_id, customer?.store_name, ret.product_name, ret.reason]

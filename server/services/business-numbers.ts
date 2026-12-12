@@ -4,7 +4,7 @@ import { business_number_counters } from "../db/schema";
 
 type Writer = Pick<typeof db, "insert">;
 
-export type BusinessNumberKind = "ORD" | "PLT";
+export type BusinessNumberKind = "ORD" | "PLT" | "RCP";
 
 /** Next per-year number such as ORD-2026-000123. Call inside the transaction that creates the record. */
 export async function nextBusinessNumber(writer: Writer, kind: BusinessNumberKind, now = new Date()): Promise<string> {

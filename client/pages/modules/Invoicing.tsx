@@ -32,6 +32,7 @@ interface ReceiptModalProps {
 }
 
 function ReceiptModal({ invoice, onClose, printOnly = false }: ReceiptModalProps) {
+  const isAdmin = useAuth((state) => state.user?.role === "admin");
   // Use snapshotted invoice_items; fall back to booking_items for legacy invoices
   const items: InvoiceItem[] = invoice.invoice_items && invoice.invoice_items.length > 0
     ? invoice.invoice_items
@@ -215,7 +216,7 @@ function ReceiptModal({ invoice, onClose, printOnly = false }: ReceiptModalProps
                 <td className="border-r border-black px-2 py-1 text-right font-bold">GROSS</td>
                 <td className="px-2 py-1 text-right">₱ {fmt(gross)}</td>
               </tr>
-              {discount > 0 && (
+              {isAdmin && discount > 0 && (
                 <tr>
                   <td className="border-r border-black px-2 py-1" colSpan={5}></td>
                   <td className="border-r border-black px-2 py-1 text-right font-bold">

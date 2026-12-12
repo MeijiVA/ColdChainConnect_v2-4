@@ -7,6 +7,7 @@ import { db } from "../db";
 import {
   accounts_receivable,
   agents,
+  app_settings,
   bookings,
   customers,
   deliveries,
@@ -37,6 +38,7 @@ beforeAll(async () => {
   await db.insert(trucks).values({ id: "truck-a", license_plate: "AAA-111", district: "d", driver_id: "drv-a" });
   await db.insert(customers).values({ id: "cust-1", store_name: "Store", location: "Somewhere" });
   await db.insert(deliveries).values({ id: "del-1", truck_id: "truck-a", driver_id: "drv-a", agent_id: "agt-a" });
+  await db.insert(app_settings).values({ key: "online_only_below_php", value: "0" });
 
   const stops = ["drv-confirm", "agt-confirm", "partial", "overpay-confirm", "overpay-later", "overpay-later-2"];
   await db.insert(bookings).values(stops.map((id) => ({ id: `book-${id}`, customer_id: "cust-1", created_by: seeded.admin.id })));

@@ -155,7 +155,7 @@ export function DeliveryDispatch() {
   const [confirmingItem,       setConfirmingItem]       = useState<string | null>(null);
   const [showChangeTruckAgentModal, setShowChangeTruckAgentModal] = useState(false);
   const [showFleetSettingsModal, setShowFleetSettingsModal] = useState(false);
-  const [fleetSettings, setFleetSettings] = useState<FleetSettings>({ avg_pallet_weight_kg: 500, min_truck_utilization_percent: 50 });
+  const [fleetSettings, setFleetSettings] = useState<FleetSettings>({ avg_pallet_weight_kg: 500, min_order_kg: 0, online_only_below_php: 5000 });
   const isAdmin = useAuth((state) => state.user)?.role === "admin";
 
   useEffect(() => {
@@ -288,7 +288,7 @@ export function DeliveryDispatch() {
         customerName: item.customer?.store_name ?? item.destination_customer_id.slice(0, 8),
         receipt: item.invoice?.receipt_number,
         runLabel: `${formatRunDate(delivery)} · ${formatRunTime(delivery.scheduled_time)}`,
-        pallets: item.invoice ? pallets.filter((pallet) => pallet.order_id === item.invoice!.booking_id) : [],
+        pallets: item.invoice ? pallets.filter((pallet) => pallet.order_id === item.invoice!.booking_id && pallet.status !== "shipped") : [],
       })));
   const truckLoadPalletCount = truckLoadStops.reduce((sum, stop) => sum + stop.pallets.length, 0);
 
@@ -1150,12 +1150,11 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
   current: FleetSettings; token: string; onClose: () => void; onSaved: (settings: FleetSettings) => void;
 }) {
   const [weight, setWeight] = useState(String(current.avg_pallet_weight_kg));
-  const [minPercent, setMinPercent] = useState(String(current.min_truck_utilization_percent));
+  const [onlineBelow, setOnlineBelow] = useState(String(current.online_only_below_php));
   const [saving, setSaving] = useState(false);
   const parsedWeight = Number(weight);
-  const parsedPercent = Number(minPercent);
-  const valid = Number.isInteger(parsedWeight) && parsedWeight > 0
-    && Number.isInteger(parsedPercent) && parsedPercent >= 1 && parsedPercent <= 100;
+  const parsedOnlineBelow = Number(onlineBelow);
+  const valid = Number.isInteger(parsedWeight) && parsedWeight > 0 && onlineBelow.trim() !== "" && Number.isFinite(parsedOnlineBelow) && parsedOnlineBelow >= 0;
 
   const handleSave = async () => {
     setSaving(true);
@@ -1163,7 +1162,7 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
       const res = await fetch("/api/fleet-settings", {
         method: "PATCH",
         headers: authHeaders(token),
-        body: JSON.stringify({ avg_pallet_weight_kg: parsedWeight, min_truck_utilization_percent: parsedPercent }),
+        body: JSON.stringify({ avg_pallet_weight_kg: parsedWeight, online_only_below_php: parsedOnlineBelow }),
       });
       if (!res.ok) throw new Error(await res.text());
       const settings: FleetSettings = await res.json();
@@ -1184,9 +1183,9 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
         <p className="mt-1 text-xs text-muted-foreground">Used to estimate each run's total weight against truck payload limits.</p>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-semibold text-foreground">Minimum truck utilization (%)</label>
-        <Input type="number" min={1} max={100} value={minPercent} onChange={(e) => setMinPercent(e.target.value)} className="w-full" />
-        <p className="mt-1 text-xs text-muted-foreground">Orders must fill at least this share of the smallest active truck, by pallets or by weight.</p>
+        <label className="mb-1 block text-xs font-semibold text-foreground">Online payment only below (₱)</label>
+        <Input type="number" min={0} value={onlineBelow} onChange={(e) => setOnlineBelow(e.target.value)} className="w-full" />
+        <p className="mt-1 text-xs text-muted-foreground">Orders with a total below this amount can only be paid online. Set to 0 to turn this off.</p>
       </div>
       <div className="flex justify-end gap-2 pt-4 border-t border-border">
         <Button onClick={onClose} variant="outline">Cancel</Button>
