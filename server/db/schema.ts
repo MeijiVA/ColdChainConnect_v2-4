@@ -253,8 +253,17 @@ export const app_settings = pgTable("app_settings", {
 });
 
 // Bookings table
+export const business_number_counters = pgTable("business_number_counters", {
+  kind: varchar("kind", { length: 10 }).notNull(),
+  year: integer("year").notNull(),
+  last_value: integer("last_value").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.kind, table.year] }),
+]);
+
 export const bookings = pgTable("bookings", {
   id: text("id").primaryKey(),
+  order_number: text("order_number").unique(),
   customer_id: text("customer_id")
     .notNull()
     .references(() => customers.id),
@@ -317,6 +326,7 @@ export const order_item_reservations = pgTable("order_item_reservations", {
 // Order pallets table (pallets created for order fulfillment)
 export const order_pallets = pgTable("order_pallets", {
   id: text("id").primaryKey(),
+  pallet_number: text("pallet_number").unique(),
   order_id: text("order_id")
     .notNull()
     .references(() => bookings.id, { onDelete: "cascade" }),

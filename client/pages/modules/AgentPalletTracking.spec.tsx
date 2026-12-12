@@ -17,13 +17,25 @@ const emptyOrder = "cccccccc-3333-4333-8333-333333333333";
 const palletA = "12345678-1111-4111-8111-111111111111";
 const palletB = "87654321-2222-4222-8222-222222222222";
 
+const orderNumbers: Record<string, string> = {
+  [orderA]: "ORD-2026-000001",
+  [orderB]: "ORD-2026-000002",
+  [emptyOrder]: "ORD-2026-000003",
+};
+const palletNumbers: Record<string, string> = {
+  [palletA]: "PLT-2026-000001",
+  [palletB]: "PLT-2026-000002",
+};
+
 const booking = (id: string, store: string) => ({
   id,
+  order_number: orderNumbers[id] ?? null,
   customer_id: id,
   customer: { store_name: store, location: `${store} location` },
 });
 const pallet = (id: string, order_id: string) => ({
   id,
+  pallet_number: palletNumbers[id] ?? null,
   order_id,
   status: "draft",
   created_at: "2026-01-01T00:00:00Z",
@@ -37,7 +49,7 @@ let pallets: ReturnType<typeof pallet>[];
 function Navigation() {
   const navigate = useNavigate();
   return (
-    <button onClick={() => navigate(`/?order=ORD-${orderB.slice(0, 8)}`)}>
+    <button onClick={() => navigate(`/?order=${orderNumbers[orderB]}`)}>
       Scan next
     </button>
   );
@@ -84,14 +96,14 @@ afterEach(() => {
 });
 
 describe("Agent pallet barcode tracking", () => {
-  it("opens the unique short pallet code, ignoring case and whitespace", async () => {
-    renderTracking("  plt-12345678  ");
+  it("opens the pallet business number, ignoring case and whitespace", async () => {
+    renderTracking("  plt-2026-000001  ");
     expect(await screen.findByText("Scanned pallet")).toBeTruthy();
-    expect(screen.getByText(/Move PLT-12345678/)).toBeTruthy();
+    expect(screen.getByText(/Move PLT-2026-000001/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Mark prepared" })).toBeTruthy();
   });
 
-  it("advances the full pallet ID resolved from a short scan", async () => {
+  it("advances the full pallet ID resolved from a business number scan", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementation(async (input, init) => {
       if (init?.method === "PATCH") {
@@ -112,7 +124,7 @@ describe("Agent pallet barcode tracking", () => {
       };
       return { ok: true, json: async () => bodies[String(input)] } as Response;
     });
-    renderTracking("PLT-12345678");
+    renderTracking("PLT-2026-000001");
     await screen.findByText("Scanned pallet");
     fireEvent.click(screen.getByRole("button", { name: "Mark prepared" }));
     await waitFor(() =>
@@ -126,8 +138,8 @@ describe("Agent pallet barcode tracking", () => {
     );
   });
 
-  it("filters the list for a short order code", async () => {
-    renderTracking("ord-aaaaaaaa");
+  it("filters the list for an order business number", async () => {
+    renderTracking("ord-2026-000001");
     expect(await screen.findByText("Alpha")).toBeTruthy();
     await waitFor(() =>
       expect(
@@ -136,23 +148,23 @@ describe("Agent pallet barcode tracking", () => {
             "Search pallet, order, or customer",
           ) as HTMLInputElement
         ).value,
-      ).toBe(orderA),
+      ).toBe("ORD-2026-000001"),
     );
     expect(screen.queryByText("Bravo")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("Scanned pallet")).toBeNull();
   });
 
-  it.each([palletA, palletA.toUpperCase()])(
-    "opens a legacy full pallet ID %s",
+  it.each([palletA, palletA.toUpperCase(), "PLT-12345678"])(
+    "opens a pallet by full ID or legacy short code %s",
     async (code) => {
       renderTracking(code);
       expect(await screen.findByText("Scanned pallet")).toBeTruthy();
-      expect(screen.getByText(/Move PLT-12345678/)).toBeTruthy();
+      expect(screen.getByText(/Move PLT-2026-000001/)).toBeTruthy();
     },
   );
 
-  it("filters for a legacy full order ID", async () => {
+  it("filters for a full order ID", async () => {
     renderTracking(orderA.toUpperCase());
     expect(await screen.findByText("Alpha")).toBeTruthy();
     await waitFor(() =>
@@ -168,12 +180,12 @@ describe("Agent pallet barcode tracking", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it.each([`ORD-${emptyOrder.slice(0, 8)}`, emptyOrder])(
+  it.each(["ORD-2026-000003", emptyOrder])(
     "recognizes an order with no pallets: %s",
     async (code) => {
       renderTracking(code);
       expect((await screen.findByRole("alert")).textContent).toBe(
-        "ORD-CCCCCCCC has no pallets yet. Pallets must be created in Preparation first.",
+        "ORD-2026-000003 has no pallets yet. Pallets must be created in Preparation first.",
       );
       expect(
         (
@@ -181,23 +193,10 @@ describe("Agent pallet barcode tracking", () => {
             "Search pallet, order, or customer",
           ) as HTMLInputElement
         ).value,
-      ).toBe(emptyOrder);
+      ).toBe("ORD-2026-000003");
       expect(screen.queryByText("No matching pallets")).toBeNull();
     },
   );
-
-  it("uses the full order ID when another order shares its prefix", async () => {
-    const sharedPrefixOrder = "cccccccc-4444-4444-8444-444444444444";
-    bookings.push(booking(sharedPrefixOrder, "Shared prefix"));
-    pallets.push(
-      pallet("99999999-4444-4444-8444-444444444444", sharedPrefixOrder),
-    );
-    renderTracking(emptyOrder);
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "ORD-CCCCCCCC has no pallets yet. Pallets must be created in Preparation first.",
-    );
-    expect(screen.queryByText("Shared prefix")).toBeNull();
-  });
 
   it.each([
     "PLT-DEADBEEF",
@@ -230,16 +229,16 @@ describe("Agent pallet barcode tracking", () => {
     expect(screen.queryByText("Scanned pallet")).toBeNull();
   });
 
-  it("allows manual searching by short pallet and order codes", async () => {
+  it("allows manual searching by pallet and order business numbers", async () => {
     renderTracking();
     await screen.findByText("Alpha");
     const input = screen.getByPlaceholderText(
       "Search pallet, order, or customer",
     );
-    fireEvent.change(input, { target: { value: "plt-12345678" } });
+    fireEvent.change(input, { target: { value: "plt-2026-000001" } });
     expect(screen.getByText("Alpha")).toBeTruthy();
     expect(screen.queryByText("Bravo")).toBeNull();
-    fireEvent.change(input, { target: { value: "ORD-BBBBBBBB" } });
+    fireEvent.change(input, { target: { value: "ORD-2026-000002" } });
     expect(screen.getByText("Bravo")).toBeTruthy();
     expect(screen.queryByText("Alpha")).toBeNull();
   });

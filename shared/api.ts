@@ -318,6 +318,7 @@ export const UpdateInventoryBatchSchema = z.object({
 // Pallet types (for order preparation)
 export interface Pallet {
   id: string;
+  pallet_number?: string | null;
   order_id: string;
   truck_id?: string;
   status: "draft" | "prepared" | "approved" | "shipped";
@@ -502,6 +503,7 @@ export const UpdateTruckSchema = CreateTruckSchema.partial();
 // Booking types
 export interface Booking {
   id: string;
+  order_number?: string | null;
   customer_id: string;
   created_by: string;
   status: "pending" | "approved" | "rejected" | "prep" | "ready";
