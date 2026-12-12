@@ -120,7 +120,7 @@ export function AgentPalletTracking() {
           fetch("/api/bookings", { headers }),
           fetch("/api/pallets", { headers }),
           fetch("/api/products", { headers }),
-          fetch("/api/inventory-batches", { headers }),
+          fetch("/api/inventory-batches?include_archived=true", { headers }),
           fetch("/api/agent-schedule", { headers }),
         ]);
 
@@ -155,7 +155,11 @@ export function AgentPalletTracking() {
 
       setOrders(bookings);
       setProducts(productList);
-      setBatches(batchRes.ok ? await batchRes.json() : []);
+      if (batchRes.ok) {
+        setBatches(await batchRes.json());
+      } else {
+        setError(`Could not load source loads (HTTP ${batchRes.status}).`);
+      }
       setPallets(
         allPallets
           .filter((pallet) => bookingsById.has(pallet.order_id))

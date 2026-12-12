@@ -54,7 +54,7 @@ export function BookingInventory() {
   const fetchAll = async () => {
     try {
       const [batchRes, pRes, bRes, cRes, prRes, tRes, dRes, iRes] = await Promise.all([
-        fetch("/api/inventory-batches", { headers: { Authorization: `Bearer ${token}` } }),
+        fetch("/api/inventory-batches?include_archived=true", { headers: { Authorization: `Bearer ${token}` } }),
         fetch("/api/pallets", { headers: { Authorization: `Bearer ${token}` } }),
         fetch("/api/bookings", { headers: { Authorization: `Bearer ${token}` } }),
         fetch("/api/customers", { headers: { Authorization: `Bearer ${token}` } }),
