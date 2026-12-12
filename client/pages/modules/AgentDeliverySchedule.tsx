@@ -23,7 +23,7 @@ import type {
 import { useAuth } from "../../hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { optimizeRouteOrder } from "@/lib/routeOrder";
+import { orderRouteStops } from "@/lib/routeOrder";
 import { localScheduleDate, statusClasses } from "@/lib/agentSchedule";
 import { DeliveryRouteMap, type MapFocus } from "@/components/DeliveryRouteMap";
 import { AgentStopDetailDialog } from "@/components/AgentStopDetailDialog";
@@ -100,17 +100,11 @@ function filterRuns(
 }
 
 function orderRunStops(stops: AgentScheduleStop[]) {
-  const points = stops.map((stop) => ({
-    id: stop.id,
+  return orderRouteStops(stops.map((stop) => ({
+    ...stop,
     latitude: stop.destination_customer?.latitude,
     longitude: stop.destination_customer?.longitude,
-    stop,
-  }));
-  const completed = points.filter((point) => point.stop.status === "completed");
-  const pending = points.filter((point) => point.stop.status !== "completed");
-  return [...completed, ...optimizeRouteOrder(pending)].map(
-    (point) => point.stop,
-  );
+  })));
 }
 
 export function AgentDeliverySchedule() {

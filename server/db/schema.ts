@@ -443,6 +443,7 @@ export const delivery_items = pgTable("delivery_items", {
   destination_customer_id: text("destination_customer_id")
     .notNull()
     .references(() => customers.id),
+  route_order: integer("route_order"),
   status: deliveryStatusEnum("status").default("pending").notNull(),
   completed_at: timestamp("completed_at"),
   receipt_number: text("receipt_number"),
