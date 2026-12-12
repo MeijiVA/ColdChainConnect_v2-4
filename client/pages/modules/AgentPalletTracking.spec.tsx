@@ -10,6 +10,7 @@ import {
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { AgentPalletTracking } from "./AgentPalletTracking";
+import type { InventoryBatch, PalletItem } from "@shared/api";
 
 const orderA = "aaaaaaaa-1111-4111-8111-111111111111";
 const orderB = "bbbbbbbb-2222-4222-8222-222222222222";
@@ -33,18 +34,19 @@ const booking = (id: string, store: string) => ({
   customer_id: id,
   customer: { store_name: store, location: `${store} location` },
 });
-const pallet = (id: string, order_id: string) => ({
+const pallet = (id: string, order_id: string, items: PalletItem[] = []) => ({
   id,
   pallet_number: palletNumbers[id] ?? null,
   order_id,
   status: "draft",
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
-  items: [],
+  items,
 });
 
 let bookings: ReturnType<typeof booking>[];
 let pallets: ReturnType<typeof pallet>[];
+let batches: InventoryBatch[];
 
 function Navigation() {
   const navigate = useNavigate();
@@ -73,6 +75,7 @@ beforeEach(() => {
     booking(emptyOrder, "Empty"),
   ];
   pallets = [pallet(palletA, orderA), pallet(palletB, orderB)];
+  batches = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
@@ -80,7 +83,7 @@ beforeEach(() => {
         "/api/bookings": bookings,
         "/api/pallets": pallets,
         "/api/products": [],
-        "/api/inventory-batches": [],
+        "/api/inventory-batches?include_archived=true": batches,
         "/api/agent-schedule": { deliveries: [] },
       };
       return { ok: true, json: async () => bodies[url] };
@@ -119,7 +122,7 @@ describe("Agent pallet barcode tracking", () => {
         "/api/bookings": bookings,
         "/api/pallets": pallets,
         "/api/products": [],
-        "/api/inventory-batches": [],
+        "/api/inventory-batches?include_archived=true": batches,
         "/api/agent-schedule": { deliveries: [] },
       };
       return { ok: true, json: async () => bodies[String(input)] } as Response;
@@ -251,6 +254,67 @@ describe("Agent pallet barcode tracking", () => {
     renderTracking("PLT-12345678");
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Could not load pallet tracking",
+    );
+  });
+
+  it("shows source names from archived loads in pallet tracking", async () => {
+    const item: PalletItem = {
+      id: "picked-item-1",
+      pallet_id: palletA,
+      product_id: "prod-1",
+      qty_units: 4,
+      unit_cost: "2.00",
+      batch_item_id: "source-item-1",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    pallets[0] = pallet(palletA, orderA, [item]);
+    batches = [{
+      id: "archived-source",
+      name: "Archived Morning Load",
+      status: "closed",
+      created_at: "2025-12-01T00:00:00Z",
+      updated_at: "2025-12-01T00:00:00Z",
+      items: [{
+        id: "source-item-1",
+        batch_id: "archived-source",
+        product_id: "prod-1",
+        qty_units: 4,
+        unit_cost: "2.00",
+        created_at: "2025-12-01T00:00:00Z",
+        updated_at: "2025-12-01T00:00:00Z",
+      }],
+    }];
+
+    renderTracking();
+    await screen.findByText("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: /View items/ }));
+    expect(screen.getByText("From Archived Morning Load")).toBeTruthy();
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/inventory-batches?include_archived=true",
+      expect.anything(),
+    );
+  });
+
+  it("reports when source loads cannot be retrieved", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      const bodies: Record<string, unknown> = {
+        "/api/bookings": bookings,
+        "/api/pallets": pallets,
+        "/api/products": [],
+        "/api/agent-schedule": { deliveries: [] },
+      };
+      if (url === "/api/inventory-batches?include_archived=true") {
+        return { ok: false, status: 503 } as Response;
+      }
+      return { ok: true, json: async () => bodies[url] } as Response;
+    });
+
+    renderTracking();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Could not load source loads (HTTP 503)",
     );
   });
 
