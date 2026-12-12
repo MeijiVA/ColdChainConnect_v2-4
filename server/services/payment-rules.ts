@@ -1,19 +1,6 @@
-import { eq } from "drizzle-orm";
-import { db } from "../db";
-import { invoice_items } from "../db/schema";
-import { readFleetSettings } from "../routes/trucks";
-import { ONLINE_ONLY_PALLET_THRESHOLD, ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE, estimatePallets } from "../../shared/api";
+import { ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE } from "../../shared/api";
 
-export { ONLINE_ONLY_PALLET_THRESHOLD, ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE };
-
-export async function estimateInvoicePallets(invoiceId: string): Promise<number> {
-  const items = await db.select({
-    qty_ordered: invoice_items.qty_ordered,
-    unit_weight_kg: invoice_items.unit_weight_kg,
-  }).from(invoice_items).where(eq(invoice_items.invoice_id, invoiceId));
-  const { avg_pallet_weight_kg } = await readFleetSettings();
-  return estimatePallets(items, avg_pallet_weight_kg);
-}
+export { ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE };
 
 export function paymentRuleViolation(input: {
   method: string;
@@ -21,12 +8,12 @@ export function paymentRuleViolation(input: {
   amountDueCents: number;
   priorCollectedCents: number;
   paymentCents: number;
-  estimatedPallets: number;
+  onlineOnlyBelowCents: number;
 }): string | null {
   if (input.paymentCents <= 0) return null;
 
-  if (input.estimatedPallets >= ONLINE_ONLY_PALLET_THRESHOLD && input.method !== ONLINE_PAYMENT_METHOD) {
-    return `Orders of ${ONLINE_ONLY_PALLET_THRESHOLD.toLocaleString("en-PH")} pallets or more can only be paid online`;
+  if (input.amountDueCents < input.onlineOnlyBelowCents && input.method !== ONLINE_PAYMENT_METHOD) {
+    return `Orders below ₱${(input.onlineOnlyBelowCents / 100).toLocaleString("en-PH")} can only be paid online`;
   }
 
   const cumulativeCents = input.priorCollectedCents + input.paymentCents;

@@ -16,7 +16,8 @@ import {
 } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
 import { logAction } from "../middleware/audit-logger";
-import { estimateInvoicePallets, paymentRuleViolation } from "../services/payment-rules";
+import { paymentRuleViolation } from "../services/payment-rules";
+import { readFleetSettings } from "./trucks";
 
 // ─── GET /api/receipts ────────────────────────────────────────────────────────
 // Returns all receipts (joined data is resolved on the client via separate
@@ -166,7 +167,7 @@ export const confirmDeliveryItem: RequestHandler = async (
         amountDueCents,
         priorCollectedCents: 0,
         paymentCents: collectedCents,
-        estimatedPallets: await estimateInvoicePallets(item.invoice_id),
+        onlineOnlyBelowCents: Math.round((await readFleetSettings()).online_only_below_php * 100),
       });
       if (ruleError) return res.status(400).json({ error: ruleError });
     }
@@ -417,7 +418,7 @@ export const recordDeliveryItemPayment: RequestHandler = async (
       credit_applied_amount: invoices.credit_applied_amount,
     }).from(invoices).where(eq(invoices.id, item.invoice_id));
     const amountDueCents = Math.max(0, Math.round(Number(invoiceTotals.total_amount ?? invoiceTotals.gross_amount ?? 0) * 100) - Math.round(Number(invoiceTotals.credit_applied_amount ?? 0) * 100));
-    const estimatedPallets = await estimateInvoicePallets(item.invoice_id);
+    const onlineOnlyBelowCents = Math.round((await readFleetSettings()).online_only_below_php * 100);
 
     let result: { paymentCents: number; remainingCents: number; overpaidCents: number; isFullyPaid: boolean; duplicate: boolean };
     try {
@@ -455,7 +456,7 @@ export const recordDeliveryItemPayment: RequestHandler = async (
           amountDueCents,
           priorCollectedCents: Math.round(Number(existingReceipt?.cash_collected_amount ?? 0) * 100),
           paymentCents,
-          estimatedPallets,
+          onlineOnlyBelowCents,
         });
         if (ruleError) throw new PaymentConflict(400, ruleError);
         const remainingCents = Math.max(0, outstandingCents - paymentCents);

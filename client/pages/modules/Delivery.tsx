@@ -155,7 +155,7 @@ export function DeliveryDispatch() {
   const [confirmingItem,       setConfirmingItem]       = useState<string | null>(null);
   const [showChangeTruckAgentModal, setShowChangeTruckAgentModal] = useState(false);
   const [showFleetSettingsModal, setShowFleetSettingsModal] = useState(false);
-  const [fleetSettings, setFleetSettings] = useState<FleetSettings>({ avg_pallet_weight_kg: 500, min_order_kg: 0 });
+  const [fleetSettings, setFleetSettings] = useState<FleetSettings>({ avg_pallet_weight_kg: 500, min_order_kg: 0, online_only_below_php: 5000 });
   const isAdmin = useAuth((state) => state.user)?.role === "admin";
 
   useEffect(() => {
@@ -1150,9 +1150,11 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
   current: FleetSettings; token: string; onClose: () => void; onSaved: (settings: FleetSettings) => void;
 }) {
   const [weight, setWeight] = useState(String(current.avg_pallet_weight_kg));
+  const [onlineBelow, setOnlineBelow] = useState(String(current.online_only_below_php));
   const [saving, setSaving] = useState(false);
   const parsedWeight = Number(weight);
-  const valid = Number.isInteger(parsedWeight) && parsedWeight > 0;
+  const parsedOnlineBelow = Number(onlineBelow);
+  const valid = Number.isInteger(parsedWeight) && parsedWeight > 0 && onlineBelow.trim() !== "" && Number.isFinite(parsedOnlineBelow) && parsedOnlineBelow >= 0;
 
   const handleSave = async () => {
     setSaving(true);
@@ -1160,7 +1162,7 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
       const res = await fetch("/api/fleet-settings", {
         method: "PATCH",
         headers: authHeaders(token),
-        body: JSON.stringify({ avg_pallet_weight_kg: parsedWeight }),
+        body: JSON.stringify({ avg_pallet_weight_kg: parsedWeight, online_only_below_php: parsedOnlineBelow }),
       });
       if (!res.ok) throw new Error(await res.text());
       const settings: FleetSettings = await res.json();
@@ -1179,6 +1181,11 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
         <label className="mb-1 block text-xs font-semibold text-foreground">Average pallet weight (kg)</label>
         <Input type="number" min={1} value={weight} onChange={(e) => setWeight(e.target.value)} className="w-full" />
         <p className="mt-1 text-xs text-muted-foreground">Used to estimate each run's total weight against truck payload limits.</p>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-semibold text-foreground">Online payment only below (₱)</label>
+        <Input type="number" min={0} value={onlineBelow} onChange={(e) => setOnlineBelow(e.target.value)} className="w-full" />
+        <p className="mt-1 text-xs text-muted-foreground">Orders with a total below this amount can only be paid online. Set to 0 to turn this off.</p>
       </div>
       <div className="flex justify-end gap-2 pt-4 border-t border-border">
         <Button onClick={onClose} variant="outline">Cancel</Button>

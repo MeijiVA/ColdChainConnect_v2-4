@@ -1,11 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { paymentRuleViolation } from "./payment-rules";
 
-vi.mock("../db", () => ({ db: {} }));
-vi.mock("../routes/trucks", () => ({ readFleetSettings: vi.fn() }));
-
-const { paymentRuleViolation } = await import("./payment-rules");
-
-const base = { method: "cash", reference: null, amountDueCents: 100_000, priorCollectedCents: 0, estimatedPallets: 10 };
+const base = { method: "cash", reference: null, amountDueCents: 100_000, priorCollectedCents: 0, onlineOnlyBelowCents: 0 };
 
 describe("paymentRuleViolation", () => {
   it("accepts a full payment", () => {
@@ -22,9 +18,13 @@ describe("paymentRuleViolation", () => {
     expect(paymentRuleViolation({ ...base, paymentCents: 50_000, reference: "GCASH-123" })).toBeNull();
   });
 
-  it("allows only online payment from 1,000 pallets", () => {
-    expect(paymentRuleViolation({ ...base, estimatedPallets: 1000, paymentCents: 100_000 })).toMatch(/only be paid online/);
-    expect(paymentRuleViolation({ ...base, estimatedPallets: 1000, method: "online", paymentCents: 100_000 })).toBeNull();
-    expect(paymentRuleViolation({ ...base, estimatedPallets: 999, paymentCents: 100_000 })).toBeNull();
+  it("requires online payment for orders below the threshold", () => {
+    expect(paymentRuleViolation({ ...base, onlineOnlyBelowCents: 500_000, paymentCents: 100_000 })).toMatch(/only be paid online/);
+    expect(paymentRuleViolation({ ...base, onlineOnlyBelowCents: 500_000, method: "online", paymentCents: 100_000 })).toBeNull();
+  });
+
+  it("allows other methods at or above the threshold", () => {
+    const large = { ...base, amountDueCents: 500_000, onlineOnlyBelowCents: 0 };
+    expect(paymentRuleViolation({ ...large, paymentCents: 500_000 })).toBeNull();
   });
 });

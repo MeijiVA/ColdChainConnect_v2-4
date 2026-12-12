@@ -474,6 +474,7 @@ export interface Truck {
 export interface FleetSettings {
   avg_pallet_weight_kg: number;
   min_order_kg: number;
+  online_only_below_php: number;
 }
 
 export const CreateTruckSchema = z.object({
@@ -496,8 +497,9 @@ export const UpdateFleetSettingsSchema = z
   .object({
     avg_pallet_weight_kg: z.number().int().positive().optional(),
     min_order_kg: z.number().min(0).max(1_000_000).optional(),
+    online_only_below_php: z.number().min(0).max(100_000_000).optional(),
   })
-  .refine((settings) => settings.avg_pallet_weight_kg !== undefined || settings.min_order_kg !== undefined, "Nothing to update");
+  .refine((settings) => Object.values(settings).some((value) => value !== undefined), "Nothing to update");
 
 export const UpdateTruckSchema = CreateTruckSchema.partial();
 
@@ -691,8 +693,6 @@ export function paymentNeedsClearance(method: string | null | undefined): boolea
   return PAYMENT_METHODS_NEEDING_CLEARANCE.some((value) => value === method);
 }
 
-/** Orders of at least this many pallets can only be paid online. */
-export const ONLINE_ONLY_PALLET_THRESHOLD = 1000;
 /** A partial payment is always exactly this share of the order total. */
 export const PARTIAL_PAYMENT_RATE = 0.5;
 export const ONLINE_PAYMENT_METHOD = "online";

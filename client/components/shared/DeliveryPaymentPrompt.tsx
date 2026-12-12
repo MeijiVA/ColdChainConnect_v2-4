@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ONLINE_ONLY_PALLET_THRESHOLD, ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE } from "@shared/api";
+import { ONLINE_PAYMENT_METHOD, PARTIAL_PAYMENT_RATE, type FleetSettings } from "@shared/api";
 
 export interface DeliveryPaymentTarget {
   destination_customer: { store_name: string };
-  invoice: { id: string; receipt_number?: string | null; total_amount?: string | null; credit_applied_amount?: string | null; estimated_pallets?: number } | null;
+  invoice: { id: string; receipt_number?: string | null; total_amount?: string | null; credit_applied_amount?: string | null } | null;
   outstanding_amount?: number;
 }
 
@@ -26,11 +27,22 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
   const creditSettled = !isRecordingPayment && amountDue === 0;
   const [paymentStatus, setPaymentStatus] = useState<"paid" | "partial" | "unpaid">(isRecordingPayment ? "paid" : "unpaid");
   const [paymentAmount, setPaymentAmount] = useState(amountDue.toFixed(2));
-  // Mirrors server/services/payment-rules.ts: partial = exactly 50%, big orders online only.
+  // Mirrors server/services/payment-rules.ts: partial = exactly 50%, small orders online only.
   const downpaymentCents = Math.round(Math.round(invoiceAmount * 100) * PARTIAL_PAYMENT_RATE);
   const downpayment = downpaymentCents / 100;
-  const onlineOnly = (stop.invoice?.estimated_pallets ?? 0) >= ONLINE_ONLY_PALLET_THRESHOLD;
-  const [paymentMethod, setPaymentMethod] = useState(onlineOnly ? ONLINE_PAYMENT_METHOD : "cash");
+  const token = useAuth((state) => state.token);
+  const [onlineOnlyBelowPhp, setOnlineOnlyBelowPhp] = useState<number | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    fetch("/api/fleet-settings", { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((settings: FleetSettings | null) => { if (settings) setOnlineOnlyBelowPhp(settings.online_only_below_php); });
+  }, [token]);
+  const onlineOnly = onlineOnlyBelowPhp !== null && invoiceAmount < onlineOnlyBelowPhp;
+  const [paymentMethod, setPaymentMethod] = useState("cash");
+  useEffect(() => {
+    if (onlineOnly) setPaymentMethod(ONLINE_PAYMENT_METHOD);
+  }, [onlineOnly]);
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
   const [paymentId] = useState(() => crypto.randomUUID());
@@ -92,7 +104,7 @@ export function DeliveryPaymentPrompt({ stop, mode, isConfirming, error, onClose
             </label>
             <label className="block text-xs font-semibold text-foreground">
               Payment method
-              {onlineOnly && <span className="block font-normal text-muted-foreground">Orders of {ONLINE_ONLY_PALLET_THRESHOLD.toLocaleString("en-PH")}+ pallets can only be paid online.</span>}
+              {onlineOnly && <span className="block font-normal text-muted-foreground">Orders below ₱{onlineOnlyBelowPhp?.toLocaleString("en-PH")} can only be paid online.</span>}
               <Select value={paymentMethod} onValueChange={setPaymentMethod}>
                 <SelectTrigger aria-label="Payment method" className="mt-1 font-normal">
                   <SelectValue />

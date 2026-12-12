@@ -145,6 +145,7 @@ export const updateTruck: RequestHandler = async (req: AuthRequest, res) => {
 const FLEET_SETTING_DEFAULTS: FleetSettings = {
   avg_pallet_weight_kg: 500,
   min_order_kg: 0,
+  online_only_below_php: 5000,
 };
 
 export async function readFleetSettings(): Promise<FleetSettings> {
@@ -155,6 +156,7 @@ export async function readFleetSettings(): Promise<FleetSettings> {
   return {
     avg_pallet_weight_kg: stored.get("avg_pallet_weight_kg") ?? FLEET_SETTING_DEFAULTS.avg_pallet_weight_kg,
     min_order_kg: stored.get("min_order_kg") ?? FLEET_SETTING_DEFAULTS.min_order_kg,
+    online_only_below_php: stored.get("online_only_below_php") ?? FLEET_SETTING_DEFAULTS.online_only_below_php,
   };
 }
 
