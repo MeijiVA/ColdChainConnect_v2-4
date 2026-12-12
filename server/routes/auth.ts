@@ -265,6 +265,7 @@ export const updateUserPassword: RequestHandler = async (req: AuthRequest, res) 
       .set({ password_hash })
       .where(eq(users.id, userId));
 
+    await logAction(req.user!.userId, "update", "user_password", userId);
     res.json({ message: "Password updated successfully" });
   } catch (error) {
     console.error("Password update error:", error);

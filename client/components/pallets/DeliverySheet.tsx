@@ -1,7 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useState } from "react";
 import JsBarcode from "jsbarcode";
-import { orderBarcodeValue, palletBarcodeValue } from "@/lib/palletCode";
 import { Printer } from "lucide-react";
 import type { Booking, InventoryBatch, Pallet } from "@shared/api";
 
@@ -22,12 +21,9 @@ interface PickLine {
   qty: number;
 }
 
-/**
- * Barcodes carry a short code (e.g. PLT-7F7CE403), not the 36-character ID. A long Code 128 gets shrunk
- * until its bars are under one pixel wide and nothing can read it; 12 characters stay scannable at label size.
- * The scanner resolves the short code back to the full pallet or order.
- */
+/** Barcodes carry the business number (e.g. PLT-2026-000123), which the scanner resolves back to the record. */
 function barcodeDataUrl(value: string) {
+  if (!value) return "";
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   JsBarcode(svg, value, { format: "CODE128", displayValue: false, margin: 12, height: 64, width: 3 });
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
@@ -89,7 +85,7 @@ function PalletLabel({
       <p className="text-xs">{storeName}</p>
       <p className="text-2xs">Delivery: {deliveryDate}</p>
       {barcode && <img src={barcode} alt={`Barcode for pallet ${index + 1}`} className="h-auto w-full object-contain" />}
-      <p className="font-mono text-2xs">{palletBarcodeValue(pallet.id)}</p>
+      <p className="font-mono text-2xs">{pallet.pallet_number}</p>
     </div>
   );
 }
@@ -97,17 +93,18 @@ function PalletLabel({
 function SheetSection({ section, batches }: { section: DeliverySheetSection; batches: InventoryBatch[] }) {
   const { order, pallets } = section;
   const pickLines = usePickLines(section, batches);
-  const orderBarcode = useMemo(() => barcodeDataUrl(orderBarcodeValue(order.id)), [order.id]);
+  const orderNumber = order.order_number ?? "";
+  const orderBarcode = useMemo(() => barcodeDataUrl(orderNumber), [orderNumber]);
   const { storeName, deliveryDate } = orderLabels(order);
 
   return (
     <div className="order-section">
       <header className="sheet-header border-b border-black pb-2">
         <h1 className="text-lg font-bold">Delivery Sheet</h1>
-        <p className="text-xs">Order {order.id.slice(0, 8)} · {storeName}{order.customer?.location ? ` · ${order.customer.location}` : ""}</p>
+        <p className="text-xs">Order {orderNumber} · {storeName}{order.customer?.location ? ` · ${order.customer.location}` : ""}</p>
         <p className="text-xs">Delivery date: {deliveryDate} · Pallets: {pallets.length}</p>
-        <img src={orderBarcode} alt={`Barcode for order ${order.id.slice(0, 8)}`} className="mt-2 h-auto w-full object-contain" />
-        <p className="font-mono text-2xs">{orderBarcodeValue(order.id)}</p>
+        {orderBarcode && <img src={orderBarcode} alt={`Barcode for order ${orderNumber}`} className="mt-2 h-auto w-full object-contain" />}
+        <p className="font-mono text-2xs">{orderNumber}</p>
       </header>
 
       <section className="pick-list mt-3">
@@ -165,7 +162,7 @@ export function DeliverySheet({ sections, batches }: DeliverySheetProps) {
   );
 
   useEffect(() => {
-    setBarcodes(Object.fromEntries(allPallets.map((pallet) => [pallet.id, barcodeDataUrl(palletBarcodeValue(pallet.id))])));
+    setBarcodes(Object.fromEntries(allPallets.map((pallet) => [pallet.id, barcodeDataUrl(pallet.pallet_number ?? "")])));
   }, [allPallets]);
 
   return (

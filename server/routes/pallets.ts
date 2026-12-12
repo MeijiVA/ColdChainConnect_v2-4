@@ -16,6 +16,7 @@ import type { AuthRequest } from "../middleware/auth";
 import { getAgentOrderIds } from "../services/agent-bookings";
 import { createInvoiceAfterPicking } from "../services/booking-invoices";
 import { logAction } from "../middleware/audit-logger";
+import { nextBusinessNumber } from "../services/business-numbers";
 
 class ReservationRestoreConflict extends Error {}
 
@@ -59,6 +60,7 @@ export async function calculateProductInventory(): Promise<Record<string, number
 function formatPallet(dbPallet: any): Pallet {
   return {
     id: dbPallet.id,
+    pallet_number: dbPallet.pallet_number,
     order_id: dbPallet.order_id,
     truck_id: dbPallet.truck_id || undefined,
     status: dbPallet.status as "draft" | "prepared" | "approved" | "shipped",
@@ -206,7 +208,7 @@ export const createPallet: RequestHandler = async (req: AuthRequest, res) => {
       const palletIds = pallets.map(() => randomUUID());
       for (const [index, pallet] of pallets.entries()) {
         const palletId = palletIds[index];
-        await tx.insert(order_pallets).values({ id: palletId, order_id, status: "draft" });
+        await tx.insert(order_pallets).values({ id: palletId, pallet_number: await nextBusinessNumber(tx, "PLT"), order_id, status: "draft" });
         await tx.insert(order_pallet_items).values(pallet.items.map((item) => ({
           id: randomUUID(),
           pallet_id: palletId,
@@ -232,6 +234,9 @@ export const createPallet: RequestHandler = async (req: AuthRequest, res) => {
       where: inArray(order_pallets.id, result.palletIds),
       with: { items: true },
     });
+    for (const pallet of createdPallets) {
+      await logAction(req.user!.userId, "create", "pallet", pallet.id, undefined, { pallet_number: pallet.pallet_number, order_id: pallet.order_id, status: pallet.status });
+    }
     res.status(201).json(createdPallets.map(formatPallet));
   } catch (error) {
     sendRouteError(res, error, "Error creating pallet");
@@ -347,6 +352,7 @@ export const updatePalletStatus: RequestHandler = async (req: AuthRequest, res) 
     if (updateResult.status === "insufficient_stock") return res.status(409).json({ error: "Source stock is insufficient to ship this pallet." });
 
     const updated = await db.query.order_pallets.findFirst({ where: eq(order_pallets.id, id), with: { items: true } });
+    await logAction(req.user!.userId, "update", "pallet", id, { status: existing.status }, { status: updated?.status });
     const invoiceResult = await tryInvoiceAfterPicking(existing.order_id, req.user?.userId);
     const invoicePendingReason = invoiceResult.status === "incomplete_pick"
       ? "Invoice not created: picked quantities must exactly match the booking."
@@ -409,6 +415,7 @@ export const deletePalletForOrder: RequestHandler = async (req: AuthRequest, res
     if (deleteResult === "invoiced") {
       return res.status(409).json({ error: "Pallets cannot be removed after invoicing." });
     }
+    await logAction(req.user!.userId, "delete", "pallet", id, { pallet_number: existing.pallet_number, order_id: existing.order_id, status: existing.status });
     res.json({ message: "Pallet deleted" });
   } catch (error) {
     if (error instanceof ReservationRestoreConflict) {

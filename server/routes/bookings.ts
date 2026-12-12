@@ -11,6 +11,7 @@ import { estimateOrderTotal, loadCustomerCredit } from "../services/customer-cre
 import { getAgentDistricts, getAgentOrderIds, getDistrictAgentUserId } from "../services/agent-bookings";
 import { getAvailableUnitsByProduct, releaseBookingReservationsTx, reserveBookingItemsTx } from "../services/inventory-reservations";
 import { findMinimumOrderShortfall } from "../services/minimum-order";
+import { nextBusinessNumber } from "../services/business-numbers";
 
 class StockReservationConflict extends Error {
   constructor(readonly productId: string, readonly available: number, readonly requested: number) {
@@ -199,6 +200,7 @@ export const createBooking: RequestHandler = async (req: AuthRequest, res) => {
     await db.transaction(async (tx) => {
       await tx.insert(bookings).values({
         id: bookingId,
+        order_number: await nextBusinessNumber(tx, "ORD"),
         customer_id,
         created_by: orderCreatorId,
         status: "pending",

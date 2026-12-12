@@ -2,8 +2,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Button } from "@/components/ui/button";
 import { confirmAction } from "@/lib/confirm";
 import {
-  orderBarcodeValue,
-  palletBarcodeValue,
   parseScannedCode,
 } from "@/lib/palletCode";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -84,7 +82,7 @@ export function AgentPalletTracking() {
   const handledScanKeyRef = useRef<string | null>(null);
   const [scanPalletId, setScanPalletId] = useState<string | null>(null);
   const [pallets, setPallets] = useState<TrackingPallet[]>([]);
-  const [bookingIds, setBookingIds] = useState<string[]>([]);
+  const [orders, setOrders] = useState<Booking[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [batches, setBatches] = useState<InventoryBatch[]>([]);
   const [scheduledOrderIds, setScheduledOrderIds] = useState<Set<string>>(
@@ -155,7 +153,7 @@ export function AgentPalletTracking() {
         ),
       );
 
-      setBookingIds(bookings.map((booking) => booking.id));
+      setOrders(bookings);
       setProducts(productList);
       setBatches(batchRes.ok ? await batchRes.json() : []);
       setPallets(
@@ -201,23 +199,22 @@ export function AgentPalletTracking() {
     setError("");
 
     const parsed = parseScannedCode(scanCode);
-    const value = parsed.value.toLowerCase();
-    const palletMatches =
-      parsed.kind === "order"
-        ? []
-        : pallets.filter((pallet) =>
-            parsed.kind === "pallet"
-              ? pallet.id.slice(0, 8).toLowerCase() === value
-              : pallet.id.toLowerCase() === value,
-          );
-    const orderMatches =
-      parsed.kind === "pallet"
-        ? []
-        : bookingIds.filter((id) =>
-            parsed.kind === "order"
-              ? id.slice(0, 8).toLowerCase() === value
-              : id.toLowerCase() === value,
-          );
+    const matchesCode = (
+      kind: "pallet" | "order",
+      internalId: string,
+      businessNumber: string | null | undefined,
+    ) => {
+      if (parsed.kind === "id") return internalId.toLowerCase() === parsed.value.toLowerCase();
+      if (parsed.kind !== kind) return false;
+      if (parsed.legacy) return internalId.slice(0, 8).toLowerCase() === parsed.value;
+      return businessNumber === parsed.value;
+    };
+    const palletMatches = pallets.filter((pallet) =>
+      matchesCode("pallet", pallet.id, pallet.pallet_number),
+    );
+    const orderMatches = orders.filter((order) =>
+      matchesCode("order", order.id, order.order_number),
+    );
 
     if (palletMatches.length + orderMatches.length > 1) {
       setScanError(
@@ -226,21 +223,17 @@ export function AgentPalletTracking() {
     } else if (palletMatches.length === 1) {
       setScanPalletId(palletMatches[0].id);
     } else if (orderMatches.length === 1) {
-      const orderId = orderMatches[0];
-      setSearch(orderId);
-      if (
-        !pallets.some(
-          (pallet) => pallet.order_id.toLowerCase() === orderId.toLowerCase(),
-        )
-      ) {
+      const order = orderMatches[0];
+      setSearch(order.order_number ?? order.id);
+      if (!pallets.some((pallet) => pallet.order_id === order.id)) {
         setScanError(
-          `${orderBarcodeValue(orderId)} has no pallets yet. Pallets must be created in Preparation first.`,
+          `${order.order_number ?? "This order"} has no pallets yet. Pallets must be created in Preparation first.`,
         );
       }
     } else {
       setScanError("No pallet or order matches this barcode.");
     }
-  }, [bookingIds, isLoading, location.key, pallets, scanCode, trackingLoaded]);
+  }, [orders, isLoading, location.key, pallets, scanCode, trackingLoaded]);
 
   const scanPallet =
     pallets.find((pallet) => pallet.id === scanPalletId) ?? null;
@@ -272,8 +265,8 @@ export function AgentPalletTracking() {
       return [
         pallet.id,
         pallet.order_id,
-        palletBarcodeValue(pallet.id),
-        orderBarcodeValue(pallet.order_id),
+        pallet.pallet_number,
+        pallet.order?.order_number,
         pallet.order?.customer?.store_name,
         pallet.order?.customer?.location,
       ].some((value) => value?.toLowerCase().includes(query));
@@ -422,8 +415,8 @@ export function AgentPalletTracking() {
               {scanPallet.order?.customer?.store_name ?? "Customer order"}
             </h1>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Pallet {scanPallet.id.slice(0, 8)} · Order{" "}
-              {scanPallet.order_id.slice(0, 8)}
+              Pallet {scanPallet.pallet_number} · Order{" "}
+              {scanPallet.order?.order_number}
             </p>
           </div>
           <Button
@@ -441,8 +434,8 @@ export function AgentPalletTracking() {
           <div className="rounded-xl bg-muted p-3 text-sm">
             <p className="font-semibold text-foreground">
               {upcomingStatus
-                ? `Move ${palletBarcodeValue(scanPallet.id)} from ${statusLabels[scanPallet.status]} → ${statusLabels[upcomingStatus]}?`
-                : `${palletBarcodeValue(scanPallet.id)} has already been shipped.`}
+                ? `Move ${scanPallet.pallet_number} from ${statusLabels[scanPallet.status]} → ${statusLabels[upcomingStatus]}?`
+                : `${scanPallet.pallet_number} has already been shipped.`}
             </p>
             <div className="mt-2 flex items-center justify-between">
               <span className="text-muted-foreground">Current status</span>
@@ -695,13 +688,13 @@ export function AgentPalletTracking() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-muted-foreground">
-                        Pallet {pallet.id.slice(0, 8)}
+                        Pallet {pallet.pallet_number}
                       </p>
                       <h2 className="mt-0.5 truncate font-semibold text-foreground">
                         {customer?.store_name ?? "Customer order"}
                       </h2>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        Order {pallet.order_id.slice(0, 8)} ·{" "}
+                        Order {pallet.order?.order_number} ·{" "}
                         {new Date(pallet.created_at).toLocaleDateString()}
                       </p>
                       <p className="mt-1 truncate text-xs text-foreground">

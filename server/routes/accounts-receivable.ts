@@ -9,6 +9,7 @@ import {
   delivery_items,
 } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
+import { logAction } from "../middleware/audit-logger";
 
 export const listAccountsReceivable: RequestHandler = async (
   req: AuthRequest,
@@ -121,6 +122,7 @@ export const updateARStatus: RequestHandler = async (
       where: eq(accounts_receivable.id, id),
     });
 
+    await logAction(req.user!.userId, "update", "accounts_receivable", id, { status: existing.status }, { status: updated?.status });
     res.json(updated);
   } catch (error) {
     console.error("Error updating AR status:", error);
@@ -160,6 +162,7 @@ export const updateARNotes: RequestHandler = async (req: AuthRequest, res) => {
       .where(eq(accounts_receivable.id, id))
       .returning();
 
+    await logAction(req.user!.userId, "update", "accounts_receivable", id, { notes: existing.notes }, { notes: updated.notes });
     res.json(updated);
   } catch (error) {
     console.error("Error updating AR notes:", error);
