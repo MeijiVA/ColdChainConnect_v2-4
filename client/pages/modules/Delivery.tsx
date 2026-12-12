@@ -21,6 +21,8 @@ import { TruckLoad, TruckLoadStop } from "@/components/delivery/TruckLoad";
 import { TruckSpecFields, TruckSpecForm, emptyTruckSpecForm, truckSpecFormFrom, truckSpecPayload } from "@/components/delivery/TruckSpecFields";
 import { TruckCapacityPanel, truckCapacityStatus } from "@/components/delivery/TruckCapacityPanel";
 import { TruckFleetSummary, TruckUtilizationBadge } from "@/components/delivery/TruckFleetSummary";
+import { orderRouteStops } from "@shared/routeOrder";
+import { DeliveryRouteMap } from "@/components/DeliveryRouteMap";
 
 // ─── Extended types ────────────────────────────────────────────────────────────
 
@@ -67,6 +69,14 @@ function invoiceStatusTone(status: string): StatusTone {
 
 function hasUnpaidInvoice(item: DeliveryItemExt) {
   return Boolean(item.invoice) && item.invoice!.payment_status !== "paid";
+}
+
+function orderRunItems(delivery: DeliveryExt) {
+  return orderRouteStops(delivery.delivery_items.map((item) => ({
+    ...item,
+    latitude: item.customer?.latitude,
+    longitude: item.customer?.longitude,
+  })));
 }
 
 function StopTitle({ item }: { item: DeliveryItemExt }) {
@@ -621,12 +631,23 @@ export function DeliveryDispatch() {
                   <p className="px-4 py-4 text-xs text-muted-foreground">No stops assigned yet.</p>
                 ) : (
                   <>
+                    <DeliveryRouteMap
+                      deliveryId={delivery.id}
+                      stops={orderRunItems(delivery).map((item) => ({
+                        id: item.id,
+                        route_order: item.route_order,
+                        status: item.status,
+                        destination_customer: item.customer ?? null,
+                      }))}
+                      focus={null}
+                    />
                     {/* Mobile: card per stop */}
                     <div className="md:hidden divide-y divide-border">
-                      {delivery.delivery_items.map((item) => (
+                      {orderRunItems(delivery).map((item, index) => (
                         <div key={item.id} className="p-4 space-y-2">
                           <div className="flex items-center justify-between">
                             <span className="font-semibold text-foreground text-sm">
+                              <span className="mr-2 text-muted-foreground">{index + 1}.</span>
                               <StopTitle item={item} />
                             </span>
                             <StatusBadge label={statusLabel(item.status)} tone={runStatusTone(item.status)} />
@@ -682,7 +703,7 @@ export function DeliveryDispatch() {
                       <Table>
                         <thead>
                           <tr>
-                            {["Invoice", "Customer", "Status", "Receipt #", "Confirmed At", "Action"].map((h) => (
+                            {["Stop", "Invoice", "Customer", "Status", "Receipt #", "Confirmed At", "Action"].map((h) => (
                               <th key={h} className="bg-navy-mid text-muted-foreground font-semibold text-xs px-3 py-2.5 text-left border-b border-border whitespace-nowrap">
                                 {h}
                               </th>
@@ -690,8 +711,9 @@ export function DeliveryDispatch() {
                           </tr>
                         </thead>
                         <tbody>
-                          {delivery.delivery_items.map((item) => (
+                          {orderRunItems(delivery).map((item, index) => (
                             <tr key={item.id} className="border-b border-border hover:bg-accent/40 transition-colors">
+                              <td className="px-3 py-3 font-semibold text-foreground">{index + 1}</td>
                               <td className="px-3 py-3 font-mono text-foreground">
                                 {item.invoice_id.slice(0, 8)}…
                                 {item.invoice && (

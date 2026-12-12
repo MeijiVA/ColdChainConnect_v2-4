@@ -2,8 +2,14 @@ import { useEffect } from "react";
 import L from "leaflet";
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import type { AgentScheduleStop } from "@shared/api";
-import { formatCustomerAddress } from "@shared/api";
+import type { Customer } from "@shared/api";
+
+type RouteMapStop = {
+  id: string;
+  route_order?: number | null;
+  status: "pending" | "in_transit" | "completed";
+  destination_customer: Pick<Customer, "store_name" | "location" | "street_number" | "street_address" | "state" | "postal_code" | "latitude" | "longitude"> | null;
+};
 
 export interface MapFocus {
   stopId: string;
@@ -12,7 +18,7 @@ export interface MapFocus {
 
 interface DeliveryRouteMapProps {
   deliveryId: string;
-  stops: AgentScheduleStop[];
+  stops: RouteMapStop[];
   focus: MapFocus | null;
 }
 
@@ -25,7 +31,7 @@ interface MapStop {
   position: [number, number];
 }
 
-function toMapStops(stops: AgentScheduleStop[]): MapStop[] {
+function toMapStops(stops: RouteMapStop[]): MapStop[] {
   return stops.flatMap((stop, index) => {
     const customer = stop.destination_customer;
     if (!customer || customer.latitude == null || customer.longitude == null) return [];
@@ -33,7 +39,7 @@ function toMapStops(stops: AgentScheduleStop[]): MapStop[] {
       id: stop.id,
       number: index + 1,
       name: customer.store_name ?? "Customer",
-      address: formatCustomerAddress(customer),
+      address: [customer.street_number, customer.street_address, customer.location, customer.state, customer.postal_code].filter(Boolean).join(", "),
       completed: stop.status === "completed",
       position: [customer.latitude, customer.longitude] as [number, number],
     }];

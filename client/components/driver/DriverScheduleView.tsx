@@ -5,6 +5,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { DriverSchedule, DriverScheduleRun, DriverScheduleStop } from "@shared/api";
 import { DriverStopCard } from "./DriverStopCard";
+import { DeliveryRouteMap } from "@/components/DeliveryRouteMap";
+import { orderRouteStops } from "@shared/routeOrder";
 
 function toIsoDate(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -66,8 +68,16 @@ export function DriverScheduleView({ driverId }: { driverId?: string }) {
     setShowUnconfirmed((current) => !current);
   };
 
-  const stops: DriverScheduleStop[] = schedule?.deliveries.flatMap((run) => run.delivery_items) ?? [];
-  const unconfirmedRuns = [...(schedule?.deliveries ?? [])].sort(byScheduledDate);
+  const orderedRuns = (schedule?.deliveries ?? []).map((run) => ({
+    ...run,
+    delivery_items: orderRouteStops(run.delivery_items.map((stop) => ({
+      ...stop,
+      latitude: stop.destination_customer.latitude,
+      longitude: stop.destination_customer.longitude,
+    }))),
+  }));
+  const stops: DriverScheduleStop[] = orderedRuns.flatMap((run) => run.delivery_items);
+  const unconfirmedRuns = [...orderedRuns].sort(byScheduledDate);
   const onChanged = () => setReloadKey((key) => key + 1);
 
   return (
@@ -117,9 +127,14 @@ export function DriverScheduleView({ driverId }: { driverId?: string }) {
               No deliveries scheduled for this day.
             </div>
           ) : (
-            <div className="space-y-3">
-              {stops.map((stop, index) => (
-                <DriverStopCard key={stop.id} stop={stop} index={index + 1} onChanged={onChanged} />
+            <div className="space-y-5">
+              {orderedRuns.map((run) => (
+                <section key={run.id} className="space-y-3">
+                  <DeliveryRouteMap deliveryId={run.id} stops={run.delivery_items} focus={null} />
+                  {run.delivery_items.map((stop, index) => (
+                    <DriverStopCard key={stop.id} stop={stop} index={index + 1} onChanged={onChanged} />
+                  ))}
+                </section>
               ))}
             </div>
           )}
@@ -138,6 +153,7 @@ export function DriverScheduleView({ driverId }: { driverId?: string }) {
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   {run.scheduled_date ?? "No date"}
                 </h2>
+                <DeliveryRouteMap deliveryId={run.id} stops={run.delivery_items} focus={null} />
                 {run.delivery_items.map((stop, index) => (
                   <DriverStopCard key={stop.id} stop={stop} index={index + 1} onChanged={onChanged} />
                 ))}

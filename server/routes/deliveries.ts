@@ -7,6 +7,7 @@ import type { AuthRequest } from "../middleware/auth";
 import { isIsoDate, todayIsoDate } from "../services/schedule-date";
 import { logAction } from "../middleware/audit-logger";
 import { readFleetSettings } from "./trucks";
+import { optimizeRouteOrder } from "../../shared/routeOrder";
 
 // ─── Safe query helper ────────────────────────────────────────────────────────
 // Tries to include driver/agent relations (requires migration 0008 to be run).
@@ -207,6 +208,21 @@ export const createDelivery: RequestHandler = async (
         destination_customer_id: dest.destination_customer_id,
         status: "pending",
       });
+    }
+
+    const routeStops = await db.query.delivery_items.findMany({
+      where: eq(delivery_items.delivery_id, deliveryId),
+      with: { destination_customer: { columns: { latitude: true, longitude: true } } },
+    });
+    const orderedStops = optimizeRouteOrder(routeStops.map((stop) => ({
+      id: stop.id,
+      latitude: stop.destination_customer.latitude,
+      longitude: stop.destination_customer.longitude,
+    })));
+    for (const [routeOrder, stop] of orderedStops.entries()) {
+      await db.update(delivery_items)
+        .set({ route_order: routeOrder })
+        .where(eq(delivery_items.id, stop.id));
     }
 
     const newDelivery = await findDeliveryById(deliveryId);

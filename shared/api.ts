@@ -417,6 +417,7 @@ export interface DriverScheduleRun {
 export interface DriverScheduleStop {
   id: string;
   delivery_id: string;
+  route_order?: number | null;
   status: "pending" | "in_transit" | "completed";
   is_paid: boolean | null;
   /** Balance still owed on this stop after any payment taken at confirmation. */
@@ -722,6 +723,7 @@ export interface DeliveryItem {
   delivery_id: string;
   invoice_id: string;
   destination_customer_id: string;
+  route_order?: number | null;
   status: "pending" | "in_transit" | "completed";
   is_paid?: boolean;
   payment_method?: string;
