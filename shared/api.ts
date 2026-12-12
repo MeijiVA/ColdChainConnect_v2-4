@@ -584,6 +584,8 @@ export interface Invoice {
   booking?: Booking;
   /** Pallets the order fills by weight; drives the online-only payment rule. */
   estimated_pallets?: number;
+  /** When the delivery was confirmed complete (shipped), if it has been. */
+  delivered_at?: string | null;
   created_at: string;
   updated_at: string;
 }

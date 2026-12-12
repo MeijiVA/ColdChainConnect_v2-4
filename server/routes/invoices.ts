@@ -1,7 +1,7 @@
 import type { RequestHandler } from "express";
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db";
-import { invoices } from "../db/schema";
+import { delivery_items, invoices } from "../db/schema";
 import type { AuthRequest } from "../middleware/auth";
 import { agentInvoiceFilter, agentInvoiceScope } from "../services/agent-bookings";
 import { logAction } from "../middleware/audit-logger";
@@ -59,10 +59,19 @@ export const listInvoices: RequestHandler = async (req: AuthRequest, res) => {
     });
 
     const { avg_pallet_weight_kg } = await readFleetSettings();
+    const completed = await db
+      .select({ invoice_id: delivery_items.invoice_id, completed_at: delivery_items.completed_at })
+      .from(delivery_items)
+      .where(and(eq(delivery_items.status, "completed"), isNotNull(delivery_items.completed_at)));
+    const deliveredAtByInvoice = new Map<string, Date>();
+    for (const row of completed) {
+      const current = deliveredAtByInvoice.get(row.invoice_id);
+      if (row.completed_at && (!current || row.completed_at > current)) deliveredAtByInvoice.set(row.invoice_id, row.completed_at);
+    }
     let result = allInvoices.map((invoice) => {
       const fullName = invoice.agent?.agents.find((profile) => profile.full_name?.trim())?.full_name?.trim();
       const { agent, ...invoiceData } = invoice;
-      return { ...invoiceData, prepared_by: fullName || invoice.prepared_by, estimated_pallets: estimatePallets(invoice.invoice_items, avg_pallet_weight_kg) };
+      return { ...invoiceData, delivered_at: deliveredAtByInvoice.get(invoice.id)?.toISOString() ?? null, prepared_by: fullName || invoice.prepared_by, estimated_pallets: estimatePallets(invoice.invoice_items, avg_pallet_weight_kg) };
     });
     if (status) result = result.filter((i) => i.status === status);
     if (unpaid === "true") result = result.filter((i) => i.payment_status === "unpaid");
