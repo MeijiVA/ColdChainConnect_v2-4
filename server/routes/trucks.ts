@@ -144,7 +144,7 @@ export const updateTruck: RequestHandler = async (req: AuthRequest, res) => {
 
 const FLEET_SETTING_DEFAULTS: FleetSettings = {
   avg_pallet_weight_kg: 500,
-  min_truck_utilization_percent: 50,
+  min_order_kg: 0,
 };
 
 export async function readFleetSettings(): Promise<FleetSettings> {
@@ -154,7 +154,7 @@ export async function readFleetSettings(): Promise<FleetSettings> {
   const stored = new Map(rows.map((row) => [row.key, Number(row.value)]));
   return {
     avg_pallet_weight_kg: stored.get("avg_pallet_weight_kg") ?? FLEET_SETTING_DEFAULTS.avg_pallet_weight_kg,
-    min_truck_utilization_percent: stored.get("min_truck_utilization_percent") ?? FLEET_SETTING_DEFAULTS.min_truck_utilization_percent,
+    min_order_kg: stored.get("min_order_kg") ?? FLEET_SETTING_DEFAULTS.min_order_kg,
   };
 }
 

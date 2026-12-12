@@ -14,7 +14,7 @@ import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
-import { Plus, Calendar, CheckCircle, XCircle } from "lucide-react";
+import { Plus, Calendar, CheckCircle, XCircle, Settings } from "lucide-react";
 import { TableBulkAction, TableFilterSelect, TableToolbar } from "@/components/TableToolbar";
 import { newestFirst } from "@/components/SortableHeader";
 import { TABLE_PAGE_SIZE, TablePagination, paginate } from "@/components/TablePagination";
@@ -24,6 +24,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { useCan } from "@/hooks/useCan";
 import { useSearchParams } from "react-router-dom";
 import { AddOrderModal } from "./AddOrderModal";
+import { OrderSettingsModal } from "./OrderSettingsModal";
 import { BookingDetailPage } from "./BookingDetailPage";
 import { AgentOrderScreen } from "./AgentOrderScreen";
 import { describeCreditBlock, isCreditBlock, promptCreditOverride } from "@/lib/creditOverride";
@@ -45,6 +46,7 @@ export function BookingSummary() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { token, logout, user, finishPostLoginLoading } = useAuth();
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const isAgent = user?.role === "agent";
   const canApprove = useCan("booking:approve");
   const navigate = useNavigate();
@@ -572,6 +574,11 @@ export function BookingSummary() {
           <p className="page-subtitle">Review, approve, and reject customer orders</p>
         </div>
         <div className="flex items-center gap-2">
+          {user?.role === "admin" && (
+            <Button type="button" variant="outline" onClick={() => setShowSettingsModal(true)}>
+              <Settings size={16} /> Order Settings
+            </Button>
+          )}
           <Button type="button" onClick={() => setShowAddModal(true)}>
             <Plus size={16} /> Add Order
           </Button>
@@ -799,6 +806,11 @@ export function BookingSummary() {
         onCreateOrder={handleCreateOrder}
         isCreating={isCreating}
       />
+        </PageDialog>
+      )}
+      {showSettingsModal && token && (
+        <PageDialog onClose={() => setShowSettingsModal(false)}>
+          <OrderSettingsModal token={token} onClose={() => setShowSettingsModal(false)} />
         </PageDialog>
       )}
       {(showApproveModal && selectedBooking) && (

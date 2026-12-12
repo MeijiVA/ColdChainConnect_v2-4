@@ -157,7 +157,7 @@ export const createBooking: RequestHandler = async (req: AuthRequest, res) => {
     const shortfall = await findMinimumOrderShortfall(items);
     if (shortfall) {
       return res.status(400).json({
-        error: `This order is below the minimum viable load: at least ${shortfall.minPallets} pallets or ${shortfall.minKg.toLocaleString("en-US")} kg is needed (${shortfall.percent}% of ${shortfall.truck.license_plate}, the smallest active truck). This order is about ${shortfall.pallets} pallets and ${shortfall.kg.toLocaleString("en-US")} kg.`,
+        error: `This order is too small to complete: it needs at least ${shortfall.minKg.toLocaleString("en-US")} kg, but it is only ${shortfall.kg.toLocaleString("en-US")} kg.`,
         code: "ORDER_BELOW_MINIMUM",
         shortfall,
       });

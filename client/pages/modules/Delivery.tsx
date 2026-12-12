@@ -155,7 +155,7 @@ export function DeliveryDispatch() {
   const [confirmingItem,       setConfirmingItem]       = useState<string | null>(null);
   const [showChangeTruckAgentModal, setShowChangeTruckAgentModal] = useState(false);
   const [showFleetSettingsModal, setShowFleetSettingsModal] = useState(false);
-  const [fleetSettings, setFleetSettings] = useState<FleetSettings>({ avg_pallet_weight_kg: 500, min_truck_utilization_percent: 50 });
+  const [fleetSettings, setFleetSettings] = useState<FleetSettings>({ avg_pallet_weight_kg: 500, min_order_kg: 0 });
   const isAdmin = useAuth((state) => state.user)?.role === "admin";
 
   useEffect(() => {
@@ -1150,12 +1150,9 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
   current: FleetSettings; token: string; onClose: () => void; onSaved: (settings: FleetSettings) => void;
 }) {
   const [weight, setWeight] = useState(String(current.avg_pallet_weight_kg));
-  const [minPercent, setMinPercent] = useState(String(current.min_truck_utilization_percent));
   const [saving, setSaving] = useState(false);
   const parsedWeight = Number(weight);
-  const parsedPercent = Number(minPercent);
-  const valid = Number.isInteger(parsedWeight) && parsedWeight > 0
-    && Number.isInteger(parsedPercent) && parsedPercent >= 1 && parsedPercent <= 100;
+  const valid = Number.isInteger(parsedWeight) && parsedWeight > 0;
 
   const handleSave = async () => {
     setSaving(true);
@@ -1163,7 +1160,7 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
       const res = await fetch("/api/fleet-settings", {
         method: "PATCH",
         headers: authHeaders(token),
-        body: JSON.stringify({ avg_pallet_weight_kg: parsedWeight, min_truck_utilization_percent: parsedPercent }),
+        body: JSON.stringify({ avg_pallet_weight_kg: parsedWeight }),
       });
       if (!res.ok) throw new Error(await res.text());
       const settings: FleetSettings = await res.json();
@@ -1182,11 +1179,6 @@ function FleetSettingsModal({ current, token, onClose, onSaved }: {
         <label className="mb-1 block text-xs font-semibold text-foreground">Average pallet weight (kg)</label>
         <Input type="number" min={1} value={weight} onChange={(e) => setWeight(e.target.value)} className="w-full" />
         <p className="mt-1 text-xs text-muted-foreground">Used to estimate each run's total weight against truck payload limits.</p>
-      </div>
-      <div>
-        <label className="mb-1 block text-xs font-semibold text-foreground">Minimum truck utilization (%)</label>
-        <Input type="number" min={1} max={100} value={minPercent} onChange={(e) => setMinPercent(e.target.value)} className="w-full" />
-        <p className="mt-1 text-xs text-muted-foreground">Orders must fill at least this share of the smallest active truck, by pallets or by weight.</p>
       </div>
       <div className="flex justify-end gap-2 pt-4 border-t border-border">
         <Button onClick={onClose} variant="outline">Cancel</Button>

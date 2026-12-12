@@ -473,7 +473,7 @@ export interface Truck {
 
 export interface FleetSettings {
   avg_pallet_weight_kg: number;
-  min_truck_utilization_percent: number;
+  min_order_kg: number;
 }
 
 export const CreateTruckSchema = z.object({
@@ -495,9 +495,9 @@ export const CreateTruckSchema = z.object({
 export const UpdateFleetSettingsSchema = z
   .object({
     avg_pallet_weight_kg: z.number().int().positive().optional(),
-    min_truck_utilization_percent: z.number().int().min(1).max(100).optional(),
+    min_order_kg: z.number().min(0).max(1_000_000).optional(),
   })
-  .refine((settings) => settings.avg_pallet_weight_kg !== undefined || settings.min_truck_utilization_percent !== undefined, "Nothing to update");
+  .refine((settings) => settings.avg_pallet_weight_kg !== undefined || settings.min_order_kg !== undefined, "Nothing to update");
 
 export const UpdateTruckSchema = CreateTruckSchema.partial();
 
